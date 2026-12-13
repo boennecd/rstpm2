@@ -13,7 +13,7 @@ gsm.control(parscale = 1, maxit = 300, optimiser = c("BFGS", "NelderMead"), trac
             suppressWarnings.coxph.frailty = TRUE, robust_initial = FALSE, bhazinit = 0.1,
             eps.init = 1e-5, use.gr = TRUE, penalty = c("logH", "h"), outer_optim = 1,
             reltol.search = 1e-10, reltol.final = 1e-10, reltol.outer = 1e-05,
-            criterion = c("GCV", "BIC"), old.init=FALSE)
+            criterion = c("GCV", "BIC"), old.init=FALSE, order = nodes)
 }
 %- maybe also 'usage' for other objects documented here.
 \arguments{
@@ -30,13 +30,14 @@ which optimiser to use for the outer optimisation
   \item{trace}{
 integer indicating the trace level for each optimiser
 }
-  \item{nodes}{
-number of quadrature nodes
-}
-  \item{adaptive}{
-logical for whether to use adaptive or non-adaptive
-  quadrature, Default=TRUE. 
-}
+  \item{nodes}{Number of Gauss-Hermite nodes per random effect. The default is 9.}
+  \item{order}{Another name for \code{nodes}. Use an integer of 3 or more.
+    If you supply both arguments, use the same value.
+    For example, \code{control = list(order = 15)} uses 15 nodes for one
+    random effect and 225 nodes for two.}
+  \item{adaptive}{If \code{TRUE}, center and scale the quadrature rule
+    for each cluster. If \code{FALSE}, use fixed nodes. Increase the
+    order to check that the estimates are stable.}
   \item{kappa.init}{
 initial value for the quadratic penalty for inequality constraints
 }

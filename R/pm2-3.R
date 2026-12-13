@@ -587,14 +587,18 @@ gsm.control <- function(parscale=1,
                                outer_optim=1,
                                reltol.search=1e-10, reltol.final=1e-10, reltol.outer=1e-5,
                         criterion=c("GCV","BIC"),
-                        old.init=FALSE) {
+                        old.init=FALSE, order=nodes) {
     stopifnot.logical <- function(arg)
         stopifnot(is.logical(arg) || (is.numeric(arg) && arg>=0))
     stopifnot(parscale>0)
     stopifnot(maxit>1)
     optimiser <- match.arg(optimiser)
     stopifnot(trace>=0)
-    stopifnot(nodes>=3)
+    if (!missing(order) && !missing(nodes) && !isTRUE(x = order == nodes))
+        stop("Use the same value for order and nodes.")
+    stopifnot(is.numeric(x = order), length(x = order) == 1L, is.finite(x = order),
+              order >= 3, order <= .Machine$integer.max, order == floor(x = order))
+    nodes <- as.integer(x = order)
     stopifnot.logical(adaptive)
     stopifnot(maxkappa>0)
     stopifnot.logical(suppressWarnings.coxph.frailty)
@@ -1116,6 +1120,8 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
         Z <- model.matrix(Z, data)
         if (ncol(Z)>2) stop("Current implementation only allows for one or two random effects")
         if (ncol(Z)==2) {
+            if (RandDist != "LogN" || copula)
+                stop("Two random effects require RandDist = 'LogN' and copula = FALSE.")
             init <- c(init,logtheta1=logtheta,corrtrans=0,logtheta2=logtheta)
         } else init <- c(init, logtheta=unname(logtheta))
     } else {
@@ -1164,25 +1170,27 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
     if (!frailty && !copula) {
         stopifnot(length(args$init) == ncol(args$X))
     } else  {
-        stopifnot(length(args$init) == ncol(args$X)+ncol(Z))
+        n.cov <- if (ncol(x = Z) == 2L) 3L else 1L
+        stopifnot(length(x = args$init) == ncol(x = args$X) + n.cov)
     }
     if (penalised) args$type <- if (frailty && RandDist=="Gamma") "pstpm2_gamma_frailty"
                                 else if (frailty && RandDist=="LogN") "pstpm2_normal_frailty"
                                 else "pstpm2"
     if (copula) args$type <- if (penalised) "pstpm2_clayton_copula" else "stpm2_clayton_copula"
     if (frailty || copula) {
-        rule <- fastGHQuad::gaussHermiteData(control$nodes)
-        args$gauss_x <- rule$x
-        args$gauss_w <- rule$w
+        if (RandDist == "LogN") {
+            args$order <- control$nodes
+            ## Keep the original Hermite convention for marginal predictions.
+            rule <- .Call("frailty_rule", args$order, PACKAGE = "rstpm2")
+            args$gauss_x <- rule$x
+            args$gauss_w <- rule$w
+        }
         args$adaptive <- control$adaptive
         if (ncol(args$Z)>1) {
-            control$use.gr <- FALSE
             if(penalised)
                 stop("Multiple frailties not implemented for penalised models.")
             args$type <- "stpm2_normal_frailty_2d"
             args$Z <- as.matrix(args$Z)
-            ## args$adaptive <- FALSE # adaptive not defined
-            ## args$optimiser <- "NelderMead" # gradients not defined
         } else args$Z <- as.vector(args$Z)
     }
     if (penalised) {
@@ -1371,12 +1379,12 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
         args2$frailty <- args2$copula <- FALSE
         args2$cluster <- NULL
         args2$type <- if (penalised) "pstpm2" else "stpm2"
-        localIndex <- 1:(length(args2$init)-1)
+        localIndex <- seq_len(length.out = ncol(x = args$X))
         args2$init <- args2$init[localIndex]
         args2$parscale <- args2$parscale[localIndex]
         fit <- .Call("model_output", args2, PACKAGE="rstpm2")
         rm(args2)
-        args$init <- c(fit$coef,logtheta)
+        args$init[localIndex] <- fit$coef
     }
     fit <- .Call("model_output", args, PACKAGE="rstpm2")
     args$init <- coef <- as.vector(fit$coef)

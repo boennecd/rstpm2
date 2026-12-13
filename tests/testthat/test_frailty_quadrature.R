@@ -1,0 +1,139 @@
+frailty_sample <- function() {
+    set.seed(seed = 12)
+    id <- rep(x = 1:60, each = 5)
+    x <- rnorm(n = 300)
+    b <- rnorm(n = 60)
+    rate <- exp(x = .5*x + .5*b[id] + x*(.2*b[id] + .4*rnorm(n = 60)[id]))
+    y <- rexp(n = 300, rate = rate)
+    data.frame(y = pmin(y, 3), event = as.integer(x = y < 3), x = x, id = id)
+}
+
+frailty_eval <- function(args, beta, what) {
+    args$init <- beta
+    args$return_type <- what
+    as.vector(x = .Call("model_output", args, PACKAGE = "rstpm2"))
+}
+
+test_that(desc = "order and saved Hermite rules give the same marginal likelihood", code = {
+    dat <- frailty_sample()
+    fit <- stpm2(formula = Surv(time = y, event = event) ~ x + cluster(id),
+                 data = dat, df = 1, RandDist = "LogN", logtheta = -1,
+                 control = list(order = 12, adaptive = FALSE))
+    a <- fit@args
+    expect_identical(object = a$order, expected = 12L)
+    ref <- gauss.quad(n = 12, kind = "hermite")
+    expect_equal(object = a$gauss_x, expected = ref$nodes, tolerance = 1e-12)
+    expect_equal(object = a$gauss_w, expected = ref$weights, tolerance = 1e-12)
+    a$order <- NULL
+    expect_equal(object = frailty_eval(args = a, beta = coef(object = fit), what = "objective"),
+                 expected = fit@min, tolerance = 1e-12)
+    expect_error(object = gsm.control(nodes = 9, order = 12), regexp = "same value")
+})
+
+test_that(desc = "two correlated effects agree with a direct normal tensor sum", code = {
+    dat <- frailty_sample()
+    fit <- stpm2(formula = Surv(time = y, event = event) ~ x + cluster(id),
+                 data = dat, df = 1, Z = ~x, RandDist = "LogN", logtheta = -1,
+                 control = list(nodes = 9))
+    expect_equal(object = fit@details$convergence, expected = 0)
+    # Use the package's independent Fortran rule and a nonzero correlation.
+    # Limit the reference to three clusters and hold the coefficients fixed.
+    a <- fit@args
+    keep <- a$cluster <= 3
+    for (field in c("X", "XD", "Z", "X1"))
+        a[[field]] <- a[[field]][keep, , drop = FALSE]
+    for (field in c("cluster", "bhazard", "offset", "wt", "event", "time"))
+        a[[field]] <- a[[field]][keep]
+    beta <- c(-1, .2, 2, log(x = .08), .6, log(x = .04))
+    ref <- function(beta, order) {
+        rule <- gauss.quad.prob(n = order, dist = "normal")
+        points <- expand.grid(rule$nodes, rule$nodes)
+        weights <- as.vector(x = outer(X = rule$weights, Y = rule$weights))
+        sd <- exp(x = beta[c(4, 6)] / 2)
+        rho <- tanh(x = beta[5] / 2)
+        covariance <- outer(X = sd, Y = sd) * matrix(data = c(1, rho, rho, 1), nrow = 2)
+        effects <- as.matrix(x = points) %*% chol(x = covariance)
+        eta <- as.vector(x = a$X %*% beta[1:3]) + a$Z %*% t(x = effects)
+        log_h <- eta + log(x = as.vector(x = a$XD %*% beta[1:3]))
+        ll <- rowsum(x = a$event * log_h - exp(x = eta), group = a$cluster)
+        -sum(log(x = exp(x = ll) %*% weights))
+    }
+    target <- ref(beta = beta, order = 35)
+    expect_lt(object = abs(x = target - ref(beta = beta, order = 45)), expected = 1e-11)
+    gradient <- numDeriv::grad(func = ref, x = beta, order = 35)
+    for (adaptive in c(FALSE, TRUE)) {
+        a$adaptive <- adaptive
+        a$order <- if (adaptive) 15L else 35L
+        value <- frailty_eval(args = a, beta = beta, what = "objective")
+        score <- frailty_eval(args = a, beta = beta, what = "gradient")
+        expect_lt(object = abs(x = value - target), expected = 1e-9)
+        expect_lt(object = max(abs(x = score - gradient)), expected = 1e-7)
+    }
+})
+
+test_that(desc = "delayed entry conditions on marginal survival to entry", code = {
+    dat <- frailty_sample()
+    dat$start <- ifelse(test = dat$id %% 3 == 0, yes = 0, no = dat$y / 10)
+    fit <- stpm2(formula = Surv(time = start, time2 = y, event = event) ~ x + cluster(id),
+                 data = dat, df = 1, RandDist = "LogN", logtheta = -1,
+                 control = list(order = 21))
+    a <- fit@args
+    b <- c(-1, .2, 2, -2)
+    rule <- gauss.quad.prob(n = 60, dist = "normal", sigma = exp(x = b[4]/2))
+    H <- exp(x = as.vector(x = a$X %*% b[1:3]))
+    H0 <- numeric(length = nrow(x = dat))
+    H0[dat$start > 0] <- exp(x = a$X0 %*% b[1:3])
+    cluster_sum <- function(x) as.vector(x = rowsum(x = x, group = dat$id))
+    marginal <- function(events, hazard) {
+        ll <- outer(X = events, Y = rule$nodes) -
+            outer(X = hazard, Y = exp(x = rule$nodes))
+        sum(log(x = exp(x = ll) %*% rule$weights))
+    }
+    log_h <- log(x = H * as.vector(x = a$XD %*% b[1:3]))
+    events <- cluster_sum(x = dat$event)
+    expected <- -sum(dat$event * log_h) -
+        marginal(events = events, hazard = cluster_sum(x = H)) +
+        marginal(events = events * 0, hazard = cluster_sum(x = H0))
+    for (adaptive in c(FALSE, TRUE)) {
+        a$adaptive <- adaptive
+        value <- frailty_eval(args = a, beta = b, what = "objective")
+        expect_lt(object = abs(x = value - expected), expected = 1e-7)
+    }
+})
+
+test_that(desc = "large clusters retain finite log likelihoods and gradients", code = {
+    dat <- frailty_sample()
+    fit <- stpm2(formula = Surv(time = y, event = event) ~ x + cluster(id),
+                 data = dat, df = 1, RandDist = "LogN", logtheta = -1)
+    a <- fit@args
+    a$cluster[] <- 1L
+    # A low variance keeps all conditional log likelihoods below log(DBL_MIN).
+    beta <- c(3, .2, 2, -8)
+    for (adaptive in c(FALSE, TRUE)) {
+        a$adaptive <- adaptive
+        value <- frailty_eval(args = a, beta = beta, what = "objective")
+        score <- frailty_eval(args = a, beta = beta, what = "gradient")
+        expect_gt(object = value, expected = 750)
+        expect_true(object = all(is.finite(x = c(value, score))))
+    }
+})
+
+test_that(desc = "interval censoring uses the correct rows within each cluster", code = {
+    dat <- frailty_sample()
+    dat$status <- rep_len(x = 0:3, length.out = nrow(x = dat))
+    dat$upper <- ifelse(test = dat$status == 3, yes = dat$y + .2, no = Inf)
+    fit <- stpm2(formula = Surv(time = y, time2 = upper, event = status,
+                                type = "interval") ~ x + cluster(id),
+                 data = dat, df = 1, RandDist = "LogN", logtheta = -1,
+                 control = list(order = 15))
+    a <- fit@args
+    beta <- c(-1, .2, 2, -2)
+    objective <- function(beta) frailty_eval(args = a, beta = beta, what = "objective")
+    adaptive <- objective(beta = beta)
+    a$adaptive <- FALSE
+    a$order <- 45L
+    expect_lt(object = abs(x = adaptive - objective(beta = beta)), expected = 1e-8)
+    score <- frailty_eval(args = a, beta = beta, what = "gradient")
+    ref <- numDeriv::grad(func = objective, x = beta)
+    expect_lt(object = max(abs(x = score - ref)), expected = 1e-6)
+})

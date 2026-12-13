@@ -1,5 +1,18 @@
 # rstpm2
 
+# Unreleased
+
+- Models with normal random effects now use quadLik for fixed and adaptive
+  Gauss-Hermite quadrature. You can set the order with
+  `control = list(order = 15)`. Existing calls with `nodes` still work.
+  Installation requires R 4.4.0 or later.
+- Unpenalised models can fit a correlated random intercept and slope.
+- Normal random effects now include model offsets and use each cluster's
+  censoring indicators for interval-censored data.
+- For normal random effects with delayed entry, adaptive quadrature now
+  divides the cluster likelihood by the probability of survival to entry.
+  This correction can change estimates for non-recurrent events.
+
 # Version 1.6.1
     - Experimental: aft\_mixture and aft\_integrated regression models
 
