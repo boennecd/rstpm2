@@ -62,3 +62,41 @@ the order to check accuracy for a specific model. Two random effects and
 non-recurrent delayed entry have separate reference tests in
 `tests/testthat/test_frailty_quadrature.R`. Upstream rejects the former and
 uses the wrong sign for the adaptive entry term in the latter.
+
+## Accuracy against independent integration
+
+From the same directory, use the saved upstream fits for both versions.
+
+```sh
+R_LIBS="$tmp/old" Rscript benchmark/accuracy.R "$tmp/old.rds" "$tmp/ref-old.rds"
+R_LIBS="$tmp/new" Rscript benchmark/accuracy.R "$tmp/old.rds" "$tmp/ref-new.rds" "$tmp/ref-old.rds"
+```
+
+For each sample, hold the parameters at the upstream order-15 adaptive fit.
+Repeat with the random-intercept variance set to 4. For each cluster, use
+R's adaptive Gauss-Kronrod integration over the real line to integrate the
+conditional likelihood times the normal density. Changing the integration
+subintervals and tightening the tolerances from 1e-10 to 1e-12 changed the
+total reference log likelihood by at most 2.28e-13.
+
+The table gives the largest absolute error across the four parameter and
+sample combinations. Both versions give the same errors at the precision
+shown. The last column checks the worst cluster separately to detect errors
+that cancel in the total.
+
+| Nodes | Fixed log likelihood | Adaptive log likelihood | Adaptive cluster log likelihood |
+|---:|---:|---:|---:|
+| 3 | 300 | 5.29 | 0.0342 |
+| 5 | 194 | 0.818 | 0.00708 |
+| 9 | 80.2 | 0.00736 | 0.000527 |
+| 15 | 25.3 | 0.000672 | 0.0000324 |
+| 25 | 4.58 | 6.33e-6 | 1.29e-6 |
+| 41 | 1.78 | 4.02e-9 | 1.03e-8 |
+| 63 | 0.770 | 1.11e-10 | 1.28e-10 |
+
+Across the 56 comparisons, the change in absolute log-likelihood error
+ranged from -4.46e-9 to +7.72e-10. The largest increase in the worst
+cluster error was 3.40e-10. The script stops if either error increases by
+more than 1e-7. The largest fixed-rule errors occur at variance 4 with
+clusters of eight. At the fitted variance on that sample, the 9-node
+fixed error was 2.20 and the 9-node adaptive error was 0.00167.
