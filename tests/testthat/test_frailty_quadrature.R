@@ -36,6 +36,18 @@ test_that(desc = "two correlated effects agree with a direct normal tensor sum",
                  data = dat, df = 1, Z = ~x, RandDist = "LogN", logtheta = -1,
                  control = list(nodes = 9))
     expect_equal(object = fit@details$convergence, expected = 0)
+    x <- dat[1:5, ]
+    b <- coef(object = fit)
+    lp <- as.vector(x = fit@args$X[1:5, ] %*% b[1:3])
+    expect_equal(object = predict(object = fit, newdata = x, type = "link"),
+                 expected = lp, tolerance = 1e-10)
+    v <- exp(x = b[4]) + 2*x$x*tanh(x = b[5]/2)*exp(x = (b[4]+b[6])/2) +
+        x$x^2*exp(x = b[6])
+    normal <- gauss.quad.prob(n = 9, dist = "normal")
+    surv <- exp(x = -exp(x = lp + outer(X = sqrt(x = v), Y = normal$nodes)))
+    expect_equal(object = predict(object = fit, newdata = x, type = "margsurv"),
+                 expected = surv %*% normal$weights, tolerance = 1e-12)
+
     # Use the package's independent Fortran rule and a nonzero correlation.
     # Limit the reference to three clusters and hold the coefficients fixed.
     a <- fit@args
@@ -120,6 +132,7 @@ test_that(desc = "large clusters retain finite log likelihoods and gradients", c
 
 test_that(desc = "interval censoring uses the correct rows within each cluster", code = {
     dat <- frailty_sample()
+    dat$x[1] <- NA_real_
     dat$status <- rep_len(x = 0:3, length.out = nrow(x = dat))
     dat$upper <- ifelse(test = dat$status == 3, yes = dat$y + .2, no = Inf)
     fit <- stpm2(formula = Surv(time = y, time2 = upper, event = status,
@@ -136,4 +149,18 @@ test_that(desc = "interval censoring uses the correct rows within each cluster",
     score <- frailty_eval(args = a, beta = beta, what = "gradient")
     ref <- numDeriv::grad(func = objective, x = beta)
     expect_lt(object = max(abs(x = score - ref)), expected = 1e-6)
+})
+
+test_that(desc = "normal frailty predictions include new offsets", code = {
+    dat <- frailty_sample()
+    dat$off <- .25
+    fit <- stpm2(formula = Surv(time = y, event = event) ~ x + cluster(id) + offset(off),
+                 data = dat, df = 1, RandDist = "LogN", logtheta = -1)
+    x <- dat[1:5, ]
+    before <- predict(object = fit, newdata = x, type = "link")
+    survival <- predict(object = fit, newdata = x, type = "margsurv")
+    x$off <- x$off + .5
+    after <- predict(object = fit, newdata = x, type = "link")
+    expect_equal(object = after, expected = before + .5)
+    expect_true(object = all(predict(object = fit, newdata = x, type = "margsurv") < survival))
 })

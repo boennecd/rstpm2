@@ -181,7 +181,8 @@ hazards), g(S)=-log(S); for "AO" (generalised Aranda-Ordaz), g(S)=log((S^(-theta
 \item{Z}{Formula for the random effects. For example, use \code{Z = ~1}
   for a random intercept. For an unpenalised model with \code{RandDist = "LogN"},
   use \code{Z = ~x} for a random intercept and a correlated random slope.
-  Marginal prediction supports one random effect.}
+  Marginal predictions use the variance of the random linear predictor
+  for each observation.}
 \item{reltol}{list with components for search and final relative
   tolerances. Default=list(search=1e-10, final=1e-10, outer=1e-5). Deprecated argument: use of the
 \code{control} argument with arguments \code{reltol.search},

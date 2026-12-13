@@ -1100,7 +1100,7 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
     } else { ## interval-censored
         ## ttime <- eventInstance[,1]
         ## ttime2 <- eventInstance[,2]
-        ttype <- eventInstance[,3]
+        ttype <- eventInstance[.include, 3L]
         X <- if (penalised) transX(predict(lm.obj,data,type="lpmatrix"), data)
              else transX(lpmatrix.lm(lm.obj,data),data)
         XD <- if (penalised) transXD(grad1(lpfunc,data[[timeVar]],
@@ -2013,23 +2013,46 @@ predict.stpm2.base <-
             attr(pred,"newdata") <- newdata
         return(pred)
     }
+    off <- off2 <- 0
+    if (object@frailty && args$RandDist == "LogN" &&
+        !is.null(x = attr(x = object@terms, which = "offset"))) {
+        terms <- stats::delete.response(termobj = object@terms)
+        get_offset <- function(data)
+            stats::model.offset(x = stats::model.frame(formula = terms, data = data))
+        off <- get_offset(data = newdata)
+        if (!is.null(x = newdata2)) off2 <- get_offset(data = newdata2)
+        use.gr <- FALSE
+    }
     local <-  function (object, newdata=NULL, type="surv", exposed, ...)
     {
         beta <- coef(object)
         tt <- object@terms
         link <- object@link # cf. link for transformation of the predictions
         if (object@frailty || (is.logical(object@args$copula) && object@args$copula)) {
-            theta <- exp(beta[length(beta)])
-            beta <- beta[-length(beta)]
-            if (object@args$RandDist=="LogN") {
+            p <- ncol(x = X)
+            theta <- exp(x = beta[length(x = beta)])
+            if (object@args$RandDist == "LogN" &&
+                type %in% c("af", "meanmargsurv", "margsurv", "marghaz", "marghr")) {
                 gauss_x <- object@args$gauss_x
                 gauss_w <- object@args$gauss_w
-                Z <- model.matrix(args$Z.formula, newdata)
-                if (ncol(Z)>1) stop("Current implementation only allows for a single random effect")
-                Z <- as.vector(Z)
+                ## Each marginal prediction depends on the scalar normal Z b.
+                ## Project the covariance separately for each exposure.
+                random_scale <- function(data) {
+                    z <- model.matrix(object = args$Z.formula, data = data)
+                    if (ncol(x = z) == 1L)
+                        return(as.vector(x = z) * sqrt(x = theta))
+                    s1 <- z[, 1L] * exp(x = beta[p + 1L] / 2)
+                    s2 <- z[, 2L] * sqrt(x = theta)
+                    rho <- tanh(x = beta[p + 2L] / 2)
+                    sqrt(x = (s1 + rho*s2)^2 + (1 - rho^2)*s2^2)
                 }
+                Z <- random_scale(data = newdata)
+                if (type %in% c("af", "marghr"))
+                    Z2 <- random_scale(data = newdata2)
+            }
+            beta <- beta[seq_len(length.out = p)]
         }
-        eta <- as.vector(X %*% beta)
+        eta <- as.vector(x = X %*% beta) + off
         etaD <- as.vector(XD %*% beta)
         S <- link$ilink(eta)
         h <- link$h(eta,etaD)
@@ -2068,7 +2091,7 @@ predict.stpm2.base <-
           return((1-S)/S)
         }
         if (type=="sdiff")
-          return(link$ilink(as.vector(X2 %*% beta)) - S)
+          return(link$ilink(as.vector(x = X2 %*% beta) + off2) - S)
         if (type=="hazard") {
           return(h)
         }
@@ -2076,27 +2099,27 @@ predict.stpm2.base <-
             return(log(h))
         }
         if (type=="hdiff") {
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             etaD2 <- as.vector(XD2 %*% beta)
             h2 <- link$h(eta2,etaD2)
             return(h2 - h)
         }
         if (type=="uncured") {
-            S2 <- link$ilink(as.vector(X2 %*% beta))
+            S2 <- link$ilink(as.vector(x = X2 %*% beta) + off2)
             return((S-S2)/(1-S2))
         }
         if (type=="probcure") {
-            S2 <- link$ilink(as.vector(X2 %*% beta))
+            S2 <- link$ilink(as.vector(x = X2 %*% beta) + off2)
             return(S2/S)
         }
         if (type=="hr") {
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             etaD2 <- as.vector(XD2 %*% beta)
             h2 <- link$h(eta2,etaD2)
             return(h2/h)
         }
         if (type=="or") {
-            S2 <- link$ilink(as.vector(X2 %*% beta)) 
+            S2 <- link$ilink(as.vector(x = X2 %*% beta) + off2)
             return((1-S2)/S2/((1-S)/S))
         }
         if (type=="meansurv") {
@@ -2106,19 +2129,19 @@ predict.stpm2.base <-
             return(tapply(S*h,newdata[[object@timeVar]],sum)/tapply(S,newdata[[object@timeVar]],sum))
         }
         if (type=="meanhr") {
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             etaD2 <- as.vector(XD2 %*% beta)
             h2 <- link$h(eta2,etaD2)
             S2 <- link$ilink(eta2)
             return(tapply(S2*h2,newdata[[object@timeVar]],sum)/tapply(S2,newdata[[object@timeVar]],sum) / (tapply(S*h,newdata[[object@timeVar]],sum)/tapply(S,newdata[[object@timeVar]],sum)))
         }
         if (type=="meansurvdiff") {
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             S2 <- link$ilink(eta2)
             return(tapply(S2,newdata[[object@timeVar]],mean) - tapply(S,newdata[[object@timeVar]],mean))
         }
         if (type=="af") {
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             S2 <- link$ilink(eta2)
             meanS <- tapply(S,newdata[[object@timeVar]],mean)
             meanS2 <- tapply(S2,newdata[[object@timeVar]],mean)
@@ -2128,12 +2151,12 @@ predict.stpm2.base <-
                 meanS2 <- tapply((1+theta*(-log(S2)))^(-1/theta), newdata[[object@timeVar]], mean)
                 } else {
                     meanS <- tapply(sapply(1:length(gauss_x),
-                                           function(i) link$ilink(eta+Z*sqrt(2)*sqrt(theta)*gauss_x[i])) %*%
+                                           function(i) link$ilink(eta+Z*sqrt(x = 2)*gauss_x[i])) %*%
                                     gauss_w / sqrt(pi),
                                     newdata[[object@timeVar]],
                                     mean)
                     meanS2 <- tapply(sapply(1:length(gauss_x),
-                                           function(i) link$ilink(eta2+Z*sqrt(2)*sqrt(theta)*gauss_x[i])) %*%
+                                           function(i) link$ilink(eta2+Z2*sqrt(x = 2)*gauss_x[i])) %*%
                                     gauss_w / sqrt(pi),
                                     newdata[[object@timeVar]],
                                     mean)
@@ -2147,7 +2170,7 @@ predict.stpm2.base <-
                 return(tapply((1+theta*H)^(-1/theta), newdata[[object@timeVar]], mean))
             if (object@args$RandDist=="LogN") {
                 return(tapply(sapply(1:length(gauss_x),
-                                     function(i) link$ilink(eta+Z*sqrt(2)*sqrt(theta)*gauss_x[i])) %*%
+                                     function(i) link$ilink(eta+Z*sqrt(x = 2)*gauss_x[i])) %*%
                               gauss_w / sqrt(pi),
                               newdata[[object@timeVar]],
                               mean))
@@ -2159,7 +2182,7 @@ predict.stpm2.base <-
                 return((1+theta*H)^(-1/theta))
             if (object@args$RandDist=="LogN") {
                 return(sapply(1:length(gauss_x),
-                              function(i) link$ilink(eta+Z*sqrt(2)*sqrt(theta)*gauss_x[i])) %*%
+                              function(i) link$ilink(eta+Z*sqrt(x = 2)*gauss_x[i])) %*%
                        gauss_w / sqrt(pi))
             }
         }
@@ -2172,13 +2195,13 @@ predict.stpm2.base <-
             }
             if (object@args$RandDist=="LogN") {
                 return(sapply(1:length(gauss_x),
-                              function(i) link$h(eta+Z*sqrt(2)*sqrt(theta)*gauss_x[i],etaD)) %*%
+                              function(i) link$h(eta+Z*sqrt(x = 2)*gauss_x[i],etaD)) %*%
                        gauss_w / sqrt(pi))
             }
         }
         if (type=="marghr") {
             stopifnot(object@frailty && object@args$RandDist %in% c("Gamma","LogN"))
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             etaD2 <- as.vector(XD2 %*% beta)
             if (object@args$RandDist=="Gamma") {
                 H2 <- link$H(eta2)
@@ -2190,10 +2213,10 @@ predict.stpm2.base <-
             }
             if (object@args$RandDist=="LogN") {
                 marghaz <- sapply(1:length(gauss_x),
-                                  function(i) as.vector(link$h(eta+Z*sqrt(2)*sqrt(theta)*gauss_x[i],etaD))) %*%
+                                  function(i) as.vector(link$h(eta+Z*sqrt(x = 2)*gauss_x[i],etaD))) %*%
                                   gauss_w / sqrt(pi)
                 marghaz2 <- sapply(1:length(gauss_x),
-                                   function(i) as.vector(link$h(eta2+Z*sqrt(2)*sqrt(theta)*gauss_x[i],etaD2))) %*%
+                                   function(i) as.vector(link$h(eta2+Z2*sqrt(x = 2)*gauss_x[i],etaD2))) %*%
                                        gauss_w / sqrt(pi)
             }
             return(marghaz2/marghaz)
@@ -2202,7 +2225,7 @@ predict.stpm2.base <-
             return(tapply(S*weights,rowidx,sum))
         }
         if (type=="rmstdiff") {
-            S2 <- link$ilink(as.vector(X2 %*% beta))
+            S2 <- link$ilink(as.vector(x = X2 %*% beta) + off2)
             return(tapply(S*weights,rowidx,sum) - tapply(S2*weights,rowidx,sum))
         }
         if (type=="gradh")
@@ -2216,7 +2239,7 @@ predict.stpm2.base <-
       gd <- NULL
       beta <- coef(object)
       ## calculate gradients for some of the estimators
-      if (use.gr) {
+      if (use.gr && !identical(x = args$type, y = "stpm2_normal_frailty_2d")) {
           colMeans <- function(x) apply(x,2,mean)
           collapse <- function(gd)
               do.call("cbind",tapply(1:nrow(gd), newdata[[object@timeVar]], function(index) colMeans(gd[index, ,drop=FALSE])))
