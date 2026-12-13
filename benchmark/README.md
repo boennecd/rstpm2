@@ -34,16 +34,18 @@ Times vary with the hardware and the cost of model initialization.
 
 | Clusters × size | Rule | Order | Fit before (ms) | Fit after (ms) | Fit speedup | Objective speedup | Gradient speedup |
 |---|---|---:|---:|---:|---:|---:|---:|
-| 200 × 2 | Fixed | 9 | 69 | 47 | 1.47× | 4.33× | 5.67× |
-| 200 × 2 | Fixed | 15 | 80 | 51 | 1.57× | 5.00× | 6.75× |
-| 200 × 2 | Adaptive | 9 | 219 | 56 | 3.91× | 10.50× | 14.00× |
-| 200 × 2 | Adaptive | 15 | 204 | 49 | 4.16× | 11.50× | 19.40× |
-| 300 × 8 | Fixed | 9 | 552 | 477 | 1.16× | 4.00× | 8.71× |
-| 300 × 8 | Fixed | 15 | 565 | 446 | 1.27× | 5.38× | 14.43× |
-| 300 × 8 | Adaptive | 9 | 796 | 483 | 1.65× | 12.18× | 19.33× |
-| 300 × 8 | Adaptive | 15 | 881 | 467 | 1.89× | 11.93× | 24.18× |
+| 200 × 2 | Fixed | 9 | 63 | 46 | 1.37× | 4.00× | 5.33× |
+| 200 × 2 | Fixed | 15 | 81 | 51 | 1.59× | 5.00× | 9.00× |
+| 200 × 2 | Adaptive | 9 | 214 | 57 | 3.75× | 8.86× | 17.75× |
+| 200 × 2 | Adaptive | 15 | 205 | 57 | 3.60× | 10.14× | 16.17× |
+| 200 × 2 | Adaptive | 41 | 345 | 64 | 5.39× | 9.18× | 20.80× |
+| 300 × 8 | Fixed | 9 | 543 | 447 | 1.21× | 4.29× | 10.83× |
+| 300 × 8 | Fixed | 15 | 609 | 451 | 1.35× | 4.78× | 14.43× |
+| 300 × 8 | Adaptive | 9 | 795 | 462 | 1.72× | 11.33× | 17.60× |
+| 300 × 8 | Adaptive | 15 | 863 | 472 | 1.83× | 10.87× | 22.55× |
+| 300 × 8 | Adaptive | 41 | 1296 | 483 | 2.68× | 11.32× | 30.06× |
 
-All eight fits returned convergence code 0 in both versions. The following
+All ten fits returned convergence code 0 in both versions. The following
 values are the largest absolute differences over all runs and components.
 The gradient and objective comparisons use identical parameters. The other
 comparisons use each version's own estimates.

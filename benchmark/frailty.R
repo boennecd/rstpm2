@@ -46,18 +46,21 @@ results <- list()
 for (large in c(FALSE, TRUE)) {
     dat <- if (large) sample_data(groups = 300, size = 8, censor = TRUE) else
         sample_data(groups = 200, size = 2, censor = FALSE)
-    for (adaptive in c(FALSE, TRUE)) for (nodes in c(9, 15)) {
-        key <- paste(nrow(x = dat), adaptive, nodes, sep = "/")
-        old <- reference[[key]]
-        current <- measure(dat = dat, adaptive = adaptive, nodes = nodes, baseline = old)
-        results[[key]] <- current
-        cat(key, "convergence", current$convergence, "\n")
-        print(x = current$ms)
-        if (!is.null(x = old)) {
-            print(x = old$ms / current$ms)
-            fields <- c("coef", "nll", "se", "prediction", "objective", "gradient")
-            print(x = vapply(X = fields, FUN = function(field)
-                max(abs(x = old[[field]] - current[[field]])), FUN.VALUE = 0))
+    for (adaptive in c(FALSE, TRUE)) {
+        orders <- if (adaptive) c(9, 15, 41) else c(9, 15)
+        for (nodes in orders) {
+            key <- paste(nrow(x = dat), adaptive, nodes, sep = "/")
+            old <- reference[[key]]
+            current <- measure(dat = dat, adaptive = adaptive, nodes = nodes, baseline = old)
+            results[[key]] <- current
+            cat(key, "convergence", current$convergence, "\n")
+            print(x = current$ms)
+            if (!is.null(x = old)) {
+                print(x = old$ms / current$ms)
+                fields <- c("coef", "nll", "se", "prediction", "objective", "gradient")
+                print(x = vapply(X = fields, FUN = function(field)
+                    max(abs(x = old[[field]] - current[[field]])), FUN.VALUE = 0))
+            }
         }
     }
 }

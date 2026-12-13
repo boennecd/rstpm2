@@ -3,7 +3,7 @@ paths <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(x = paths) == 2L)
 old <- readRDS(file = paths[1])
 new <- readRDS(file = paths[2])
-stopifnot(identical(x = names(x = old), y = names(x = new)), length(x = old) == 8L)
+stopifnot(identical(x = names(x = old), y = names(x = new)), length(x = old) == 10L)
 fields <- c("coef", "nll", "se", "prediction", "objective", "gradient")
 summary_table <- lapply(X = names(x = old), FUN = function(key) {
     before <- old[[key]]
