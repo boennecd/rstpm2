@@ -13,7 +13,8 @@ gsm.control(parscale = 1, maxit = 300, optimiser = c("BFGS", "NelderMead"), trac
             suppressWarnings.coxph.frailty = TRUE, robust_initial = FALSE, bhazinit = 0.1,
             eps.init = 1e-5, use.gr = TRUE, penalty = c("logH", "h"), outer_optim = 1,
             reltol.search = 1e-10, reltol.final = 1e-10, reltol.outer = 1e-05,
-            criterion = c("GCV", "BIC"), old.init=FALSE, order = nodes)
+            criterion = c("GCV", "BIC"), old.init=FALSE, order = nodes,
+            genz.level = NULL)
 }
 %- maybe also 'usage' for other objects documented here.
 \arguments{
@@ -35,9 +36,23 @@ integer indicating the trace level for each optimiser
     If you supply both arguments, use the same value.
     For example, \code{control = list(order = 15)} uses 15 nodes for one
     random effect and 225 nodes for two.}
+  \item{genz.level}{Use a Genz-Keister sparse grid from \pkg{quadLik}
+    for the likelihood of normal random effects. The default, \code{NULL},
+    uses Gauss-Hermite quadrature. Supply an integer from 2 to 16.
+    Level 1 has only the origin and cannot estimate a variance with fixed nodes.
+    A level specifies a grid, not the number of nodes. For example,
+    \code{control = list(genz.level = 16)} uses 31 points for one random
+    effect and 285 points for two. The \code{adaptive} setting applies to
+    both methods. Marginal predictions still use Gauss-Hermite quadrature
+    with the specified \code{order}.
+
+    Sparse grids can have negative weights. This can give a nonpositive
+    cluster likelihood. Compare estimates with Gauss-Hermite quadrature at
+    a sufficiently high order. A higher level can give the same grid or a
+    less accurate estimate.}
   \item{adaptive}{If \code{TRUE}, center and scale the quadrature rule
-    for each cluster. If \code{FALSE}, use fixed nodes. Increase the
-    order to check that the estimates are stable.}
+    for each cluster. If \code{FALSE}, use fixed nodes. Check that the
+    estimates are stable when you change the order or level.}
   \item{kappa.init}{
 initial value for the quadratic penalty for inequality constraints
 }

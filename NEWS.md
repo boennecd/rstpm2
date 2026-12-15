@@ -6,6 +6,9 @@
   Gauss-Hermite quadrature. You can set the order with
   `control = list(order = 15)`. Existing calls with `nodes` still work.
   Installation requires R 4.4.0 or later.
+- To fit normal random effects with a Genz-Keister sparse grid, set
+  `control = list(genz.level = 16)`. You can use fixed or adaptive grids.
+  Marginal predictions still use Gauss-Hermite quadrature.
 - Unpenalised models can fit a correlated random intercept and slope.
 - Normal random effects now include model offsets and use each cluster's
   censoring indicators for interval-censored data.

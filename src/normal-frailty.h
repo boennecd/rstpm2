@@ -2,6 +2,7 @@
 #define RSTPM2_NORMAL_FRAILTY_H
 
 #include <optional>
+#include <quadLik/gaussian/genz-keister-cache.h>
 #include <quadLik/gaussian/hermite.h>
 #include <quadLik/gaussian/transform.h>
 #include <quadLik/likelihood.h>
@@ -339,6 +340,8 @@ class NormalSharedFrailty : public Base {
   mat Z;
   bool adaptive, recurrent;
   int order;
+  static constexpr size_t batch = 1024;
+  std::shared_ptr<const quadLik::gaussian::genz_keister_grid> sparse;
   Workspace workspace;
   vec grid_beta;
   struct ScalarGrid { double centre, width; };
@@ -386,15 +389,18 @@ class NormalSharedFrailty : public Base {
         if (scalar && index == grid.size())
           grid.push_back({f.centre[0]*pred.sd1, f.root[0]*pred.sd1});
         ++index;
-        // Keep common rules in one batch. For larger tensor grids find
-        // a single scale across all batches before accumulating scores.
-        constexpr size_t batch = 1024;
-        if (Z.n_cols == 2 && rule.n_nodes*rule.n_nodes >= batch) {
-          f.finding_scale = true;
+        if (sparse) {
+          // Even the largest supported 2D sparse grid fits in a single batch.
+          quadLik::integrate(value.memptr(), *sparse, f, workspace);
+        } else {
+          // Find one scale across all batches of a large tensor grid.
+          if (Z.n_cols == 2 && rule.n_nodes*rule.n_nodes >= batch) {
+            f.finding_scale = true;
+            quadLik::integrate(value.memptr(), rule, f, workspace, batch);
+            f.finding_scale = false;
+          }
           quadLik::integrate(value.memptr(), rule, f, workspace, batch);
-          f.finding_scale = false;
         }
-        quadLik::integrate(value.memptr(), rule, f, workspace, batch);
         // The optimizer can try invalid parameters during a line search.
         if (!(value[0] > 0) || !value.is_finite() || !std::isfinite(f.scale)) {
           total.fill(datum::inf);
@@ -455,6 +461,9 @@ public:
     if (cluster.size() != this->N || Z.n_cols < 1 || Z.n_cols > 2 || Z.n_rows != this->X.n_rows ||
         this->nbeta != static_cast<int>(this->X.n_cols))
       stop("Invalid frailty design or parameter count");
+    if (args.containsElementNamed("genz.level"))
+      sparse = quadLik::gaussian::cached_genz_keister(
+        Z.n_cols, as<int>(args["genz.level"]), batch);
   }
   double objective(vec beta) { return evaluate(beta, false)[0]; }
   vec gradient(vec beta) { return evaluate(beta, true).tail(this->n); }

@@ -76,10 +76,13 @@ test_that(desc = "two correlated effects agree with a direct normal tensor sum",
     for (adaptive in c(FALSE, TRUE)) {
         a$adaptive <- adaptive
         a$order <- if (adaptive) 15L else 35L
-        value <- frailty_eval(args = a, beta = beta, what = "objective")
-        score <- frailty_eval(args = a, beta = beta, what = "gradient")
-        expect_lt(object = abs(x = value - target), expected = 1e-9)
-        expect_lt(object = max(abs(x = score - gradient)), expected = 1e-7)
+        for (level in list(NULL, 16L)) {
+            a$genz.level <- level
+            value <- frailty_eval(args = a, beta = beta, what = "objective")
+            score <- frailty_eval(args = a, beta = beta, what = "gradient")
+            expect_lt(object = abs(x = value - target), expected = 1e-9)
+            expect_lt(object = max(abs(x = score - gradient)), expected = 1e-7)
+        }
     }
 })
 
@@ -163,4 +166,48 @@ test_that(desc = "normal frailty predictions include new offsets", code = {
     after <- predict(object = fit, newdata = x, type = "link")
     expect_equal(object = after, expected = before + .5)
     expect_true(object = all(predict(object = fit, newdata = x, type = "margsurv") < survival))
+})
+
+test_that(desc = "Genz-Keister level selects the likelihood grid independently of prediction order", code = {
+    dat <- frailty_sample()
+    fit <- stpm2(formula = Surv(time = y, event = event) ~ x + cluster(id),
+                 data = dat, df = 1, RandDist = "LogN", logtheta = -1,
+                 control = list(genz.level = 16, order = 11))
+    expect_equal(object = fit@details$convergence, expected = 0)
+    a <- fit@args
+    expect_identical(object = a$genz.level, expected = 16L)
+    expect_length(object = a$gauss_x, n = 11L)
+    b <- coef(object = fit)
+    expect_equal(object = frailty_eval(args = a, beta = b, what = "objective"),
+                 expected = fit@min, tolerance = 1e-12)
+    # The first nontrivial nested rule in one dimension is exactly GH(3).
+    # Holding the prediction order at 11 also detects an ignored level.
+    a$genz.level <- 2L
+    gh <- a
+    gh$genz.level <- NULL
+    gh$order <- 3L
+    for (adaptive in c(FALSE, TRUE)) {
+        a$adaptive <- gh$adaptive <- adaptive
+        for (what in c("objective", "gradient"))
+            expect_equal(object = frailty_eval(args = a, beta = b, what = what),
+                         expected = frailty_eval(args = gh, beta = b, what = what),
+                         tolerance = 1e-11)
+    }
+})
+
+test_that(desc = "Genz-Keister fitting levels are single integers from 2 to 16", code = {
+    for (level in list(1, 17, 3.5, NA_real_, Inf, c(3, 5), "5"))
+        expect_error(object = gsm.control(genz.level = level), regexp = "2 to 16")
+})
+
+test_that(desc = "an invalid signed grid gives a useful error before optimisation", code = {
+    dat <- frailty_sample()
+    dat$id[] <- 1L
+    dat$event[] <- 1L
+    # Concentrate the conditional likelihood near the negative weight at 2.86.
+    expect_error(object = stpm2(formula = Surv(time = y, event = event) ~ x + cluster(id),
+                                data = dat, df = 1, RandDist = "LogN", logtheta = 0,
+                                init = c(-2.86, 0, 1e-4),
+                                control = list(genz.level = 16, adaptive = FALSE)),
+                 regexp = "Invalid initial Genz-Keister likelihood")
 })

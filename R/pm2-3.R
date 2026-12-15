@@ -587,7 +587,7 @@ gsm.control <- function(parscale=1,
                                outer_optim=1,
                                reltol.search=1e-10, reltol.final=1e-10, reltol.outer=1e-5,
                         criterion=c("GCV","BIC"),
-                        old.init=FALSE, order=nodes) {
+                        old.init=FALSE, order=nodes, genz.level=NULL) {
     stopifnot.logical <- function(arg)
         stopifnot(is.logical(arg) || (is.numeric(arg) && arg>=0))
     stopifnot(parscale>0)
@@ -599,6 +599,12 @@ gsm.control <- function(parscale=1,
     stopifnot(is.numeric(x = order), length(x = order) == 1L, is.finite(x = order),
               order >= 3, order <= .Machine$integer.max, order == floor(x = order))
     nodes <- as.integer(x = order)
+    if (!is.null(x = genz.level)) {
+        if (!is.numeric(x = genz.level) || length(x = genz.level) != 1L ||
+            !is.finite(x = genz.level) || !(genz.level %in% 2:16))
+            stop("Use a single integer from 2 to 16 for genz.level.")
+        genz.level <- as.integer(x = genz.level)
+    }
     stopifnot.logical(adaptive)
     stopifnot(maxkappa>0)
     stopifnot.logical(suppressWarnings.coxph.frailty)
@@ -614,7 +620,7 @@ gsm.control <- function(parscale=1,
     stopifnot.logical(old.init)
     criterion <- match.arg(criterion)
     list(mle2.control=list(parscale=parscale, maxit=maxit),
-         optimiser=optimiser, trace=trace, nodes=nodes,
+         optimiser=optimiser, trace=trace, nodes=nodes, genz.level=genz.level,
          adaptive=adaptive, maxkappa=maxkappa,
          suppressWarnings.coxph.frailty=suppressWarnings.coxph.frailty,
          robust_initial=robust_initial, bhazinit=bhazinit, eps.init=eps.init,
@@ -1165,6 +1171,8 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
                  excess=excess, data=data, copula=copula,
                  robust_initial = control$robust_initial, .include=.include,
                  offset=as.vector(offset), lm_init=init)
+    if (!is.null(x = control$genz.level) && (!frailty || copula || RandDist != "LogN"))
+        stop("genz.level requires normal random effects (RandDist = 'LogN').")
     ## checks on the parameters
     stopifnot(all(dim(args$X) == dim(args$XD)))
     if (!frailty && !copula) {
@@ -1180,6 +1188,7 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
     if (frailty || copula) {
         if (RandDist == "LogN") {
             args$order <- control$nodes
+            args$genz.level <- control$genz.level
             ## Keep the original Hermite convention for marginal predictions.
             rule <- .Call("frailty_rule", args$order, PACKAGE = "rstpm2")
             args$gauss_x <- rule$x
@@ -1385,6 +1394,14 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
         fit <- .Call("model_output", args2, PACKAGE="rstpm2")
         rm(args2)
         args$init[localIndex] <- fit$coef
+    }
+    if (!is.null(x = args$genz.level)) {
+        ## Signed sparse weights can yield a nonpositive cluster integral.
+        initial <- args
+        initial$return_type <- "objective"
+        if (!is.finite(x = .Call("model_output", initial, PACKAGE = "rstpm2")))
+            stop("Invalid initial Genz-Keister likelihood. Check the starting values ",
+                 "or omit genz.level to use Gauss-Hermite quadrature.")
     }
     fit <- .Call("model_output", args, PACKAGE="rstpm2")
     args$init <- coef <- as.vector(fit$coef)

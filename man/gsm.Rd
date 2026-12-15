@@ -170,8 +170,10 @@ hazards), g(S)=-log(S); for "AO" (generalised Aranda-Ordaz), g(S)=log((S^(-theta
 \item{nodes}{Deprecated. Set the number of Gauss-Hermite nodes per random
   effect with \code{control = list(nodes = 9)} or \code{control = list(order = 9)}.}
 \item{RandDist}{Use \code{"Gamma"} for a gamma frailty or \code{"LogN"}
-  for normal random effects. The latter uses Gauss-Hermite quadrature
-  from \pkg{quadLik}.}
+  for normal random effects. For normal random effects, \pkg{quadLik}
+  uses Gauss-Hermite quadrature by default. To fit with a Genz-Keister
+  sparse grid, use \code{control = list(genz.level = 16)}.
+  See \code{\link{gsm.control}}.}
 \item{adaptive}{Deprecated. Use \code{control = list(adaptive = FALSE)}
   for fixed nodes. The default is adaptive quadrature. See
   \code{\link{gsm.control}}.}
