@@ -29,8 +29,12 @@ measure <- function(dat) {
                             FUN = function(i) {
         part <- a
         part$adaptive <- rows$adaptive[i]
-        if (rows$rule[i] == "GK") part$genz.level <- rows$setting[i] else
+        if (rows$rule[i] == "GK") {
+            part$frailty.rule <- "genz-keister"
+            part$genz.level <- rows$setting[i]
+        } else {
             part$order <- rows$setting[i]
+        }
         abs(x = .Call("model_output", part, PACKAGE = "rstpm2") + sum(target))
     })
     rows[, c("n", "adaptive", "rule", "setting", "points", "ll_error")]

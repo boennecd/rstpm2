@@ -1,7 +1,9 @@
 #ifndef RSTPM2_NORMAL_FRAILTY_H
 #define RSTPM2_NORMAL_FRAILTY_H
 
+#include <limits>
 #include <optional>
+#include <variant>
 #include <quadLik/gaussian/genz-keister-cache.h>
 #include <quadLik/gaussian/hermite.h>
 #include <quadLik/gaussian/transform.h>
@@ -9,9 +11,22 @@
 
 namespace rstpm2 {
 
+static int quadrature_integer(SEXP x, const char *name, int min_value, int max_value) {
+  if (Rf_isNumeric(x) && TYPEOF(x) != LGLSXP && Rf_xlength(x) == 1) {
+    double value = Rf_asReal(x);
+    if (value >= min_value && value <= max_value && std::floor(value) == value)
+      return static_cast<int>(value);
+  }
+  stop("Use a single integer from %d to %d for %s.", min_value, max_value, name);
+}
+
+static int hermite_order(SEXP order) {
+  return quadrature_integer(order, "order", 3, std::numeric_limits<int>::max());
+}
+
 RcppExport SEXP frailty_rule(SEXP order) {
   BEGIN_RCPP
-  auto rule = quadLik::gaussian::hermite_rule(as<int>(order));
+  auto rule = quadLik::gaussian::hermite_rule(hermite_order(order));
   NumericVector x(rule.n_nodes), w(rule.n_nodes);
   for (size_t i = 0; i < rule.n_nodes; ++i) {
     x[i] = rule.nodes[i] / std::sqrt(2.);
@@ -339,9 +354,10 @@ class NormalSharedFrailty : public Base {
   std::map<int, std::vector<int>> clusters;
   mat Z;
   bool adaptive, recurrent;
-  int order;
   static constexpr size_t batch = 1024;
-  std::shared_ptr<const quadLik::gaussian::genz_keister_grid> sparse;
+  using Sparse = std::shared_ptr<const quadLik::gaussian::genz_keister_grid>;
+  using Hermite = quadLik::gaussian::prepared_hermite;
+  std::variant<Sparse, Hermite> quadrature;
   Workspace workspace;
   vec grid_beta;
   struct ScalarGrid { double centre, width; };
@@ -362,7 +378,7 @@ class NormalSharedFrailty : public Base {
     std::optional<FrailtyPredictors> base;
     if (scalar && !anchor.empty() && grid.empty()) base.emplace(*this, anchor);
     size_t index = 0;
-    auto rule = quadLik::gaussian::hermite_rule(order);
+    const auto *sparse = std::get_if<Sparse>(&quadrature);
     vec total(score ? this->n + 1 : 1, fill::zeros);
     vec value(total.n_elem);
     for (const auto &cluster : clusters) {
@@ -391,8 +407,9 @@ class NormalSharedFrailty : public Base {
         ++index;
         if (sparse) {
           // Even the largest supported 2D sparse grid fits in a single batch.
-          quadLik::integrate(value.memptr(), *sparse, f, workspace);
+          quadLik::integrate(value.memptr(), **sparse, f, workspace);
         } else {
+          const auto &rule = std::get<Hermite>(quadrature);
           // Find one scale across all batches of a large tensor grid.
           if (Z.n_cols == 2 && rule.n_nodes*rule.n_nodes >= batch) {
             f.finding_scale = true;
@@ -454,16 +471,37 @@ public:
     else Z = as<vec>(args["Z"]);
     adaptive = as<bool>(args["adaptive"]);
     recurrent = as<bool>(args["recurrent"]);
-    // Saved models from earlier versions carry only the nodes and weights.
-    order = args.containsElementNamed("order") ? as<int>(args["order"]) :
-      Rf_length(args["gauss_x"]);
     this->nbeta = this->n - (Z.n_cols == 2 ? 3 : 1);
     if (cluster.size() != this->N || Z.n_cols < 1 || Z.n_cols > 2 || Z.n_rows != this->X.n_rows ||
         this->nbeta != static_cast<int>(this->X.n_cols))
       stop("Invalid frailty design or parameter count");
-    if (args.containsElementNamed("genz.level"))
-      sparse = quadLik::gaussian::cached_genz_keister(
-        Z.n_cols, as<int>(args["genz.level"]), batch);
+
+    // Older fits have no rule tag and may only have Hermite nodes and weights.
+    auto optional_arg = [&](const char *name) -> SEXP {
+      if (!args.containsElementNamed(name)) return R_NilValue;
+      return args[name];
+    };
+    SEXP level = optional_arg("genz.level");
+    std::string method;
+    if (args.containsElementNamed("frailty.rule")) {
+      SEXP tag = args["frailty.rule"];
+      if (TYPEOF(tag) != STRSXP || Rf_xlength(tag) != 1 || STRING_ELT(tag, 0) == NA_STRING)
+        stop("Invalid frailty.rule");
+      method = as<std::string>(tag);
+    } else {
+      method = Rf_isNull(level) ? "gauss-hermite" : "genz-keister";
+    }
+    if (method == "genz-keister") {
+      int k = quadrature_integer(level, "genz.level", 2, 16);
+      quadrature.emplace<Sparse>(quadLik::gaussian::cached_genz_keister(Z.n_cols, k, batch));
+    } else if (method == "gauss-hermite") {
+      if (!Rf_isNull(level)) stop("genz.level conflicts with the Gauss-Hermite frailty.rule");
+      SEXP n = optional_arg("order");
+      int order = Rf_isNull(n) ? Rf_length(args["gauss_x"]) : hermite_order(n);
+      quadrature.emplace<Hermite>(quadLik::gaussian::hermite_rule(order));
+    } else {
+      stop("Unknown frailty.rule");
+    }
   }
   double objective(vec beta) { return evaluate(beta, false)[0]; }
   vec gradient(vec beta) { return evaluate(beta, true).tail(this->n); }

@@ -35,7 +35,8 @@ integer indicating the trace level for each optimiser
   \item{order}{Another name for \code{nodes}. Use an integer of 3 or more.
     If you supply both arguments, use the same value.
     For example, \code{control = list(order = 15)} uses 15 nodes for one
-    random effect and 225 nodes for two.}
+    random effect and 225 nodes for two. If you also supply
+    \code{genz.level}, \code{order} affects only marginal predictions.}
   \item{genz.level}{Use a Genz-Keister sparse grid from \pkg{quadLik}
     for the likelihood of normal random effects. The default, \code{NULL},
     uses Gauss-Hermite quadrature. Supply an integer from 2 to 16.
@@ -43,8 +44,14 @@ integer indicating the trace level for each optimiser
     A level specifies a grid, not the number of nodes. For example,
     \code{control = list(genz.level = 16)} uses 31 points for one random
     effect and 285 points for two. The \code{adaptive} setting applies to
-    both methods. Marginal predictions still use Gauss-Hermite quadrature
-    with the specified \code{order}.
+    both methods.
+
+    For a single prediction, the random effects enter through one normally
+    distributed linear combination. Marginal predictions therefore use
+    one-dimensional Gauss-Hermite quadrature with positive weights even
+    when the fit uses a sparse grid. For example,
+    \code{control = list(genz.level = 16, order = 15)} fits the model at
+    level 16 and uses 15 Gauss-Hermite nodes for marginal predictions.
 
     Sparse grids can have negative weights. This can give a nonpositive
     cluster likelihood. Compare estimates with Gauss-Hermite quadrature at

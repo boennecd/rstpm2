@@ -20,10 +20,12 @@ test_that(desc = "order and saved Hermite rules give the same marginal likelihoo
                  data = dat, df = 1, RandDist = "LogN", logtheta = -1,
                  control = list(order = 12, adaptive = FALSE))
     a <- fit@args
+    expect_identical(object = a$frailty.rule, expected = "gauss-hermite")
     expect_identical(object = a$order, expected = 12L)
     ref <- gauss.quad(n = 12, kind = "hermite")
     expect_equal(object = a$gauss_x, expected = ref$nodes, tolerance = 1e-12)
     expect_equal(object = a$gauss_w, expected = ref$weights, tolerance = 1e-12)
+    a$frailty.rule <- NULL
     a$order <- NULL
     expect_equal(object = frailty_eval(args = a, beta = coef(object = fit), what = "objective"),
                  expected = fit@min, tolerance = 1e-12)
@@ -77,6 +79,7 @@ test_that(desc = "two correlated effects agree with a direct normal tensor sum",
         a$adaptive <- adaptive
         a$order <- if (adaptive) 15L else 35L
         for (level in list(NULL, 16L)) {
+            a$frailty.rule <- if (is.null(x = level)) "gauss-hermite" else "genz-keister"
             a$genz.level <- level
             value <- frailty_eval(args = a, beta = beta, what = "objective")
             score <- frailty_eval(args = a, beta = beta, what = "gradient")
@@ -180,10 +183,17 @@ test_that(desc = "Genz-Keister level selects the likelihood grid independently o
     b <- coef(object = fit)
     expect_equal(object = frailty_eval(args = a, beta = b, what = "objective"),
                  expected = fit@min, tolerance = 1e-12)
+    other <- stpm2(formula = Surv(time = y, event = event) ~ x + cluster(id),
+                   data = dat, df = 1, RandDist = "LogN", logtheta = -1,
+                   control = list(genz.level = 16, order = 3))
+    expect_identical(object = coef(object = other), expected = b)
+    expect_identical(object = other@min, expected = fit@min)
+    expect_length(object = other@args$gauss_x, n = 3L)
     # The first nontrivial nested rule in one dimension is exactly GH(3).
     # Holding the prediction order at 11 also detects an ignored level.
     a$genz.level <- 2L
     gh <- a
+    gh$frailty.rule <- "gauss-hermite"
     gh$genz.level <- NULL
     gh$order <- 3L
     for (adaptive in c(FALSE, TRUE)) {
@@ -210,4 +220,36 @@ test_that(desc = "an invalid signed grid gives a useful error before optimisatio
                                 init = c(-2.86, 0, 1e-4),
                                 control = list(genz.level = 16, adaptive = FALSE)),
                  regexp = "Invalid initial Genz-Keister likelihood")
+})
+
+test_that(desc = "the native likelihood validates its selected rule and supports legacy fits", code = {
+    fit <- stpm2(formula = Surv(time = y, event = event) ~ x + cluster(id),
+                 data = frailty_sample(), df = 1, RandDist = "LogN", logtheta = -1,
+                 control = list(genz.level = 10))
+    nll <- function(a) frailty_eval(args = a, beta = coef(object = fit), what = "objective")
+    a <- fit@args
+    expect_identical(object = a$frailty.rule, expected = "genz-keister")
+    old <- a
+    old$frailty.rule <- NULL
+    expect_identical(object = nll(a = old), expected = nll(a = a))
+    for (level in list(NULL, 1, 17, 3.5, NA_integer_, Inf, c(3, 5), "5")) {
+        bad <- a
+        bad["genz.level"] <- list(level)
+        expect_error(object = nll(a = bad), regexp = "genz.level")
+    }
+    bad <- a
+    bad$genz.level <- NULL
+    expect_error(object = nll(a = bad), regexp = "genz.level")
+    a$frailty.rule <- "unknown"
+    expect_error(object = nll(a = a), regexp = "frailty.rule")
+    a$frailty.rule <- "gauss-hermite"
+    expect_error(object = nll(a = a), regexp = "genz.level")
+    a["genz.level"] <- list(NULL)
+    old <- a
+    old$frailty.rule <- NULL
+    expect_identical(object = nll(a = a), expected = nll(a = old))
+    old$genz.level <- NULL
+    expect_identical(object = nll(a = a), expected = nll(a = old))
+    a$order <- 3.5
+    expect_error(object = nll(a = a), regexp = "order")
 })

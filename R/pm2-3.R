@@ -1188,6 +1188,8 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
     if (frailty || copula) {
         if (RandDist == "LogN") {
             args$order <- control$nodes
+            args$frailty.rule <- if (is.null(x = control$genz.level))
+                "gauss-hermite" else "genz-keister"
             args$genz.level <- control$genz.level
             ## Keep the original Hermite convention for marginal predictions.
             rule <- .Call("frailty_rule", args$order, PACKAGE = "rstpm2")
@@ -1395,7 +1397,7 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
         rm(args2)
         args$init[localIndex] <- fit$coef
     }
-    if (!is.null(x = args$genz.level)) {
+    if (identical(x = args$frailty.rule, y = "genz-keister")) {
         ## Signed sparse weights can yield a nonpositive cluster integral.
         initial <- args
         initial$return_type <- "objective"
