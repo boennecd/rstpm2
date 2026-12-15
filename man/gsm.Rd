@@ -167,17 +167,24 @@ hazards), g(S)=-log(S); for "AO" (generalised Aranda-Ordaz), g(S)=log((S^(-theta
   name. This can also be specified using a special.}
 \item{logtheta}{initial value for log-theta used in the gamma shared frailty
   model (defaults to value from a \code{coxph} model fit)}
-\item{nodes}{number of integration points for Gaussian
-  quadrature. Default=9. Deprecated argument: use of the
-\code{control} argument is preferred.}
-\item{RandDist}{type of distribution for the random effect or frailty}
-\item{adaptive}{logical for whether to use adaptive or non-adaptive
-  quadrature, Default=TRUE. Deprecated argument: use of the
-\code{control} argument is preferred.}
+\item{nodes}{Deprecated. Set the number of Gauss-Hermite nodes per random
+  effect with \code{control = list(nodes = 9)} or \code{control = list(order = 9)}.}
+\item{RandDist}{Use \code{"Gamma"} for a gamma frailty or \code{"LogN"}
+  for normal random effects. For normal random effects, \pkg{quadLik}
+  uses Gauss-Hermite quadrature by default. To fit with a Genz-Keister
+  sparse grid, use \code{control = list(genz.level = 16)}.
+  See \code{\link{gsm.control}}.}
+\item{adaptive}{Deprecated. Use \code{control = list(adaptive = FALSE)}
+  for fixed nodes. The default is adaptive quadrature. See
+  \code{\link{gsm.control}}.}
 \item{maxkappa}{double float value for the maximum value of the weight
   used in the constraint. Default=1000. Deprecated argument: use of the
 \code{control} argument is preferred.}
-\item{Z}{formula for the design matrix for the random effects}
+\item{Z}{Formula for the random effects. For example, use \code{Z = ~1}
+  for a random intercept. For an unpenalised model with \code{RandDist = "LogN"},
+  use \code{Z = ~x} for a random intercept and a correlated random slope.
+  Marginal predictions use the variance of the random linear predictor
+  for each observation.}
 \item{reltol}{list with components for search and final relative
   tolerances. Default=list(search=1e-10, final=1e-10, outer=1e-5). Deprecated argument: use of the
 \code{control} argument with arguments \code{reltol.search},

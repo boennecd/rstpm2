@@ -20,3 +20,4 @@ R/aft_integrated.R
 inst/.*\.h\.gch
 \.build\.timestamp
 vignettes/Makefile
+^benchmark$
