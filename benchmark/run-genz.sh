@@ -26,3 +26,4 @@ RS
 R CMD INSTALL -l "$d/lib" "$d/quadLik/quadLik"
 R CMD INSTALL --preclean -l "$d/lib" .
 Rscript --vanilla benchmark/genz.R "$d/genz.csv"
+Rscript --vanilla benchmark/genz-stress.R "$d/stress.csv"

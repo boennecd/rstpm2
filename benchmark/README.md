@@ -102,3 +102,59 @@ cluster error was 3.40e-10. The script stops if either error increases by
 more than 1e-7. The largest fixed-rule errors occur at variance 4 with
 clusters of eight. At the fitted variance on that sample, the 9-node
 fixed error was 2.20 and the 9-node adaptive error was 0.00167.
+
+## Compare Genz-Keister with Gauss-Hermite
+
+From the repository root in a fresh checkout, run the following command
+in Bash or zsh on Linux or macOS with Git, R 4.4 or newer and the tools
+needed to compile R packages.
+
+```sh
+bash benchmark/run-genz.sh
+```
+
+The script installs missing dependencies from CRAN, builds quadLik at
+`fbbc97c` and installs the checkout into a temporary R library. It prints
+the directory containing `genz.csv` and `stress.csv`. If you already have
+the PR installed, run the two scripts directly.
+
+```sh
+Rscript --vanilla benchmark/genz.R genz.csv
+Rscript --vanilla benchmark/genz-stress.R stress.csv
+```
+
+For normal frailty models, use `control = list(genz.level = 16)` to select
+an adaptive Genz-Keister grid. Add `adaptive = FALSE` to the list for a
+fixed grid. Omit `genz.level` for Gauss-Hermite. The `setting` column gives
+the level for GK and the order for GH. Compare the total number of points
+per cluster in `points`. Levels can share nodes and weights.
+
+### Timings and fitted estimates
+
+The benchmark fits a random intercept and then a correlated intercept
+and slope on the same right-censored sample of 60 clusters of five.
+Each row reports median milliseconds per full fit over seven repetitions
+after warm-up. The script shuffles the order each round and checks that
+all fits converge.
+
+For each model, hold the coefficients at the adaptive order-31 GH fit.
+Evaluate the conditional likelihood directly in R with the package's
+Fortran normal rule, using 101 points per dimension. Check the reference
+against 81 points per dimension. The columns `ll_error` and `cluster_error`
+give absolute error in total log likelihood and the largest absolute
+error for a cluster. The column `score_diff` compares gradients at those
+same coefficients with the adaptive order-31 gradient. The columns
+`coef_diff` and `se_diff` compare the estimates and standard errors from
+each fit with the order-31 fit. All differences use the largest absolute
+component. Numerical checks apply to this sample. Timings are descriptive.
+
+### High frailty variance
+
+The stress test uses both random-intercept samples from the upstream
+benchmark. It fits each with adaptive order-15 GH on the PR, fixes the
+variance at 4 and holds all other coefficients constant. It compares
+the rules at equal point counts against independent Gauss-Kronrod
+integration. On Linux, adaptive GK level 16 gave absolute log-likelihood
+errors of 0.0442 and 0.00817. Adaptive GH with the same 31 points gave
+8.32e-8 and 3.81e-8. GK level 10 was more accurate than level 16 on both
+samples. Check accuracy at the intended parameters before selecting a rule.
