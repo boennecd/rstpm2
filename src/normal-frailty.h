@@ -78,8 +78,14 @@ struct FrailtyPredictors {
     eta = m.X * fixed;
     eta += m.offset;
     etaD = m.XD * fixed;
-    if (m.delayed && !m.interval) eta0 = m.X0 * fixed + m.offset(m.which0);
-    if (m.interval) eta1 = m.X1 * fixed + m.offset;
+    if (m.delayed && !m.interval) {
+      eta0 = m.X0 * fixed;
+      eta0 += m.offset(m.which0);
+    }
+    if (m.interval) {
+      eta1 = m.X1 * fixed;
+      eta1 += m.offset;
+    }
     sd1 = std::exp(.5 * beta[m.nbeta]);
     if (m.n - m.nbeta == 3) {
       rho = std::tanh(.5 * beta[m.nbeta + 1]);
@@ -89,9 +95,11 @@ struct FrailtyPredictors {
   }
 };
 
-// A model processes clusters sequentially. Each worker needs its own
-// scratch buffers, including the quadLik stack and the adaptive grid.
+// Clusters use these buffers in sequence. Only the two-effect mode
+// search uses BFGS. The scalar mode uses a bracketed root search.
 struct FrailtyScratch {
+  explicit FrailtyScratch(const Link *link) : family(link) {}
+  const FrailtyLink family;
   vec dA, dB;
   double bfgs[PSQN::bfgs_n_wmem(2)];
 };
@@ -235,8 +243,8 @@ public:
 
   FrailtyCluster(const Stpm2 &model, const FrailtyPredictors &pred, const mat &design,
                  const std::vector<int> &index, bool gradient, bool adapt,
-                 bool entry, bool rec, const FrailtyLink &family, FrailtyScratch &buffers) :
-    m(model), p(pred), Z(design), rows(index), link(family), scratch(buffers),
+                 bool entry, bool rec, FrailtyScratch &buffers) :
+    m(model), p(pred), Z(design), rows(index), link(buffers.family), scratch(buffers),
     score(gradient), adaptive(adapt), entryOnly(entry), recurrent(rec) { collapse(); }
 
   size_t n_vars() const override { return Z.n_cols; }
@@ -321,7 +329,7 @@ public:
 
   void eval(const double *points, size_t count, double *out, Workspace &) const override {
     if (score) std::fill_n(out + count, count*m.n, 0.);
-    double log_root[2];
+    double log_root[2]{};
     if (adaptive)
       for (size_t j = 0; j < n_vars(); ++j) log_root[j] = std::log(root(j,j));
     for (size_t i = 0; i < count; ++i) {
@@ -368,8 +376,8 @@ class NormalSharedFrailty : public Base {
   using Sparse = std::shared_ptr<const quadLik::gaussian::genz_keister_grid>;
   using Hermite = quadLik::gaussian::prepared_hermite;
   std::variant<Sparse, Hermite> quadrature;
+  // Workers must own separate model instances, including the grid cache.
   Workspace workspace;
-  const FrailtyLink family;
   FrailtyScratch scratch;
   FrailtyPredictors pred;
   vec grid_beta;
@@ -399,8 +407,7 @@ class NormalSharedFrailty : public Base {
       // Recurrent events instead use a conditional hazard increment.
       int terms = this->delayed && !recurrent && !this->interval ? 2 : 1;
       for (int entry = 0; entry < terms; ++entry) {
-        FrailtyCluster f(*this, pred, Z, cluster.second, score, adaptive, entry, recurrent,
-                         family, scratch);
+        FrailtyCluster f(*this, pred, Z, cluster.second, score, adaptive, entry, recurrent, scratch);
         if (scalar && index < grid.size()) {
           f.centre.set_size(1);
           f.root.set_size(1,1);
@@ -408,8 +415,7 @@ class NormalSharedFrailty : public Base {
           f.root[0] = grid[index].width / pred.sd1;
         } else if (base) {
           // A Hessian can be requested without a preceding objective call.
-          FrailtyCluster ref(*this, *base, Z, cluster.second, false, true, entry, recurrent,
-                         family, scratch);
+          FrailtyCluster ref(*this, *base, Z, cluster.second, false, true, entry, recurrent, scratch);
           if (!ref.adapt(workspace)) stop("Frailty mode did not converge");
           f.centre = ref.centre * (base->sd1 / pred.sd1);
           f.root = ref.root * (base->sd1 / pred.sd1);
@@ -461,8 +467,7 @@ class NormalSharedFrailty : public Base {
     std::map<int, vec> modes;
     std::map<int, mat> roots;
     for (const auto &cluster : clusters) {
-      FrailtyCluster f(*this, pred, Z, cluster.second, false, true, false, recurrent,
-                       family, scratch);
+      FrailtyCluster f(*this, pred, Z, cluster.second, false, true, false, recurrent, scratch);
       if (!f.adapt(workspace)) stop("Frailty mode did not converge");
       if (variance) {
         mat factor = L*f.root;
@@ -479,7 +484,7 @@ class NormalSharedFrailty : public Base {
   }
 
 public:
-  NormalSharedFrailty(SEXP sexp) : Base(sexp), family(this->link) {
+  NormalSharedFrailty(SEXP sexp) : Base(sexp), scratch(this->link) {
     List args(sexp);
     IntegerVector cluster = args["cluster"];
     for (int i = 0; i < cluster.size(); ++i) clusters[cluster[i]].push_back(i);
