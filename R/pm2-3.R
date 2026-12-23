@@ -587,14 +587,24 @@ gsm.control <- function(parscale=1,
                                outer_optim=1,
                                reltol.search=1e-10, reltol.final=1e-10, reltol.outer=1e-5,
                         criterion=c("GCV","BIC"),
-                        old.init=FALSE) {
+                        old.init=FALSE, order=nodes, genz.level=NULL) {
     stopifnot.logical <- function(arg)
         stopifnot(is.logical(arg) || (is.numeric(arg) && arg>=0))
     stopifnot(parscale>0)
     stopifnot(maxit>1)
     optimiser <- match.arg(optimiser)
     stopifnot(trace>=0)
-    stopifnot(nodes>=3)
+    if (!missing(order) && !missing(nodes) && !isTRUE(x = order == nodes))
+        stop("Use the same value for order and nodes.")
+    stopifnot(is.numeric(x = order), length(x = order) == 1L, is.finite(x = order),
+              order >= 3, order <= .Machine$integer.max, order == floor(x = order))
+    nodes <- as.integer(x = order)
+    if (!is.null(x = genz.level)) {
+        if (!is.numeric(x = genz.level) || length(x = genz.level) != 1L ||
+            !is.finite(x = genz.level) || !(genz.level %in% 2:16))
+            stop("Use a single integer from 2 to 16 for genz.level.")
+        genz.level <- as.integer(x = genz.level)
+    }
     stopifnot.logical(adaptive)
     stopifnot(maxkappa>0)
     stopifnot.logical(suppressWarnings.coxph.frailty)
@@ -610,7 +620,7 @@ gsm.control <- function(parscale=1,
     stopifnot.logical(old.init)
     criterion <- match.arg(criterion)
     list(mle2.control=list(parscale=parscale, maxit=maxit),
-         optimiser=optimiser, trace=trace, nodes=nodes,
+         optimiser=optimiser, trace=trace, nodes=nodes, genz.level=genz.level,
          adaptive=adaptive, maxkappa=maxkappa,
          suppressWarnings.coxph.frailty=suppressWarnings.coxph.frailty,
          robust_initial=robust_initial, bhazinit=bhazinit, eps.init=eps.init,
@@ -1096,7 +1106,7 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
     } else { ## interval-censored
         ## ttime <- eventInstance[,1]
         ## ttime2 <- eventInstance[,2]
-        ttype <- eventInstance[,3]
+        ttype <- eventInstance[.include, 3L]
         X <- if (penalised) transX(predict(lm.obj,data,type="lpmatrix"), data)
              else transX(lpmatrix.lm(lm.obj,data),data)
         XD <- if (penalised) transXD(grad1(lpfunc,data[[timeVar]],
@@ -1116,6 +1126,8 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
         Z <- model.matrix(Z, data)
         if (ncol(Z)>2) stop("Current implementation only allows for one or two random effects")
         if (ncol(Z)==2) {
+            if (RandDist != "LogN" || copula)
+                stop("Two random effects require RandDist = 'LogN' and copula = FALSE.")
             init <- c(init,logtheta1=logtheta,corrtrans=0,logtheta2=logtheta)
         } else init <- c(init, logtheta=unname(logtheta))
     } else {
@@ -1159,30 +1171,37 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
                  excess=excess, data=data, copula=copula,
                  robust_initial = control$robust_initial, .include=.include,
                  offset=as.vector(offset), lm_init=init)
+    if (!is.null(x = control$genz.level) && (!frailty || copula || RandDist != "LogN"))
+        stop("genz.level requires normal random effects (RandDist = 'LogN').")
     ## checks on the parameters
     stopifnot(all(dim(args$X) == dim(args$XD)))
     if (!frailty && !copula) {
         stopifnot(length(args$init) == ncol(args$X))
     } else  {
-        stopifnot(length(args$init) == ncol(args$X)+ncol(Z))
+        n.cov <- if (ncol(x = Z) == 2L) 3L else 1L
+        stopifnot(length(x = args$init) == ncol(x = args$X) + n.cov)
     }
     if (penalised) args$type <- if (frailty && RandDist=="Gamma") "pstpm2_gamma_frailty"
                                 else if (frailty && RandDist=="LogN") "pstpm2_normal_frailty"
                                 else "pstpm2"
     if (copula) args$type <- if (penalised) "pstpm2_clayton_copula" else "stpm2_clayton_copula"
     if (frailty || copula) {
-        rule <- fastGHQuad::gaussHermiteData(control$nodes)
-        args$gauss_x <- rule$x
-        args$gauss_w <- rule$w
+        if (RandDist == "LogN") {
+            args$order <- control$nodes
+            args$frailty.rule <- if (is.null(x = control$genz.level))
+                "gauss-hermite" else "genz-keister"
+            args$genz.level <- control$genz.level
+            ## Keep the original Hermite convention for marginal predictions.
+            rule <- .Call("frailty_rule", args$order, PACKAGE = "rstpm2")
+            args$gauss_x <- rule$x
+            args$gauss_w <- rule$w
+        }
         args$adaptive <- control$adaptive
         if (ncol(args$Z)>1) {
-            control$use.gr <- FALSE
             if(penalised)
                 stop("Multiple frailties not implemented for penalised models.")
             args$type <- "stpm2_normal_frailty_2d"
             args$Z <- as.matrix(args$Z)
-            ## args$adaptive <- FALSE # adaptive not defined
-            ## args$optimiser <- "NelderMead" # gradients not defined
         } else args$Z <- as.vector(args$Z)
     }
     if (penalised) {
@@ -1371,12 +1390,20 @@ gsm <- function(formula, data, smooth.formula = NULL, smooth.args = NULL,
         args2$frailty <- args2$copula <- FALSE
         args2$cluster <- NULL
         args2$type <- if (penalised) "pstpm2" else "stpm2"
-        localIndex <- 1:(length(args2$init)-1)
+        localIndex <- seq_len(length.out = ncol(x = args$X))
         args2$init <- args2$init[localIndex]
         args2$parscale <- args2$parscale[localIndex]
         fit <- .Call("model_output", args2, PACKAGE="rstpm2")
         rm(args2)
-        args$init <- c(fit$coef,logtheta)
+        args$init[localIndex] <- fit$coef
+    }
+    if (identical(x = args$frailty.rule, y = "genz-keister")) {
+        ## Signed sparse weights can yield a nonpositive cluster integral.
+        initial <- args
+        initial$return_type <- "objective"
+        if (!is.finite(x = .Call("model_output", initial, PACKAGE = "rstpm2")))
+            stop("Invalid initial Genz-Keister likelihood. Check the starting values ",
+                 "or omit genz.level to use Gauss-Hermite quadrature.")
     }
     fit <- .Call("model_output", args, PACKAGE="rstpm2")
     args$init <- coef <- as.vector(fit$coef)
@@ -2005,23 +2032,46 @@ predict.stpm2.base <-
             attr(pred,"newdata") <- newdata
         return(pred)
     }
+    off <- off2 <- 0
+    if (object@frailty && args$RandDist == "LogN" &&
+        !is.null(x = attr(x = object@terms, which = "offset"))) {
+        terms <- stats::delete.response(termobj = object@terms)
+        get_offset <- function(data)
+            stats::model.offset(x = stats::model.frame(formula = terms, data = data))
+        off <- get_offset(data = newdata)
+        if (!is.null(x = newdata2)) off2 <- get_offset(data = newdata2)
+        use.gr <- FALSE
+    }
     local <-  function (object, newdata=NULL, type="surv", exposed, ...)
     {
         beta <- coef(object)
         tt <- object@terms
         link <- object@link # cf. link for transformation of the predictions
         if (object@frailty || (is.logical(object@args$copula) && object@args$copula)) {
-            theta <- exp(beta[length(beta)])
-            beta <- beta[-length(beta)]
-            if (object@args$RandDist=="LogN") {
+            p <- ncol(x = X)
+            theta <- exp(x = beta[length(x = beta)])
+            if (object@args$RandDist == "LogN" &&
+                type %in% c("af", "meanmargsurv", "margsurv", "marghaz", "marghr")) {
                 gauss_x <- object@args$gauss_x
                 gauss_w <- object@args$gauss_w
-                Z <- model.matrix(args$Z.formula, newdata)
-                if (ncol(Z)>1) stop("Current implementation only allows for a single random effect")
-                Z <- as.vector(Z)
+                ## Each marginal prediction depends on the scalar normal Z b.
+                ## Project the covariance separately for each exposure.
+                random_scale <- function(data) {
+                    z <- model.matrix(object = args$Z.formula, data = data)
+                    if (ncol(x = z) == 1L)
+                        return(as.vector(x = z) * sqrt(x = theta))
+                    s1 <- z[, 1L] * exp(x = beta[p + 1L] / 2)
+                    s2 <- z[, 2L] * sqrt(x = theta)
+                    rho <- tanh(x = beta[p + 2L] / 2)
+                    sqrt(x = (s1 + rho*s2)^2 + (1 - rho^2)*s2^2)
                 }
+                Z <- random_scale(data = newdata)
+                if (type %in% c("af", "marghr"))
+                    Z2 <- random_scale(data = newdata2)
+            }
+            beta <- beta[seq_len(length.out = p)]
         }
-        eta <- as.vector(X %*% beta)
+        eta <- as.vector(x = X %*% beta) + off
         etaD <- as.vector(XD %*% beta)
         S <- link$ilink(eta)
         h <- link$h(eta,etaD)
@@ -2060,7 +2110,7 @@ predict.stpm2.base <-
           return((1-S)/S)
         }
         if (type=="sdiff")
-          return(link$ilink(as.vector(X2 %*% beta)) - S)
+          return(link$ilink(as.vector(x = X2 %*% beta) + off2) - S)
         if (type=="hazard") {
           return(h)
         }
@@ -2068,27 +2118,27 @@ predict.stpm2.base <-
             return(log(h))
         }
         if (type=="hdiff") {
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             etaD2 <- as.vector(XD2 %*% beta)
             h2 <- link$h(eta2,etaD2)
             return(h2 - h)
         }
         if (type=="uncured") {
-            S2 <- link$ilink(as.vector(X2 %*% beta))
+            S2 <- link$ilink(as.vector(x = X2 %*% beta) + off2)
             return((S-S2)/(1-S2))
         }
         if (type=="probcure") {
-            S2 <- link$ilink(as.vector(X2 %*% beta))
+            S2 <- link$ilink(as.vector(x = X2 %*% beta) + off2)
             return(S2/S)
         }
         if (type=="hr") {
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             etaD2 <- as.vector(XD2 %*% beta)
             h2 <- link$h(eta2,etaD2)
             return(h2/h)
         }
         if (type=="or") {
-            S2 <- link$ilink(as.vector(X2 %*% beta)) 
+            S2 <- link$ilink(as.vector(x = X2 %*% beta) + off2)
             return((1-S2)/S2/((1-S)/S))
         }
         if (type=="meansurv") {
@@ -2098,19 +2148,19 @@ predict.stpm2.base <-
             return(tapply(S*h,newdata[[object@timeVar]],sum)/tapply(S,newdata[[object@timeVar]],sum))
         }
         if (type=="meanhr") {
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             etaD2 <- as.vector(XD2 %*% beta)
             h2 <- link$h(eta2,etaD2)
             S2 <- link$ilink(eta2)
             return(tapply(S2*h2,newdata[[object@timeVar]],sum)/tapply(S2,newdata[[object@timeVar]],sum) / (tapply(S*h,newdata[[object@timeVar]],sum)/tapply(S,newdata[[object@timeVar]],sum)))
         }
         if (type=="meansurvdiff") {
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             S2 <- link$ilink(eta2)
             return(tapply(S2,newdata[[object@timeVar]],mean) - tapply(S,newdata[[object@timeVar]],mean))
         }
         if (type=="af") {
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             S2 <- link$ilink(eta2)
             meanS <- tapply(S,newdata[[object@timeVar]],mean)
             meanS2 <- tapply(S2,newdata[[object@timeVar]],mean)
@@ -2120,12 +2170,12 @@ predict.stpm2.base <-
                 meanS2 <- tapply((1+theta*(-log(S2)))^(-1/theta), newdata[[object@timeVar]], mean)
                 } else {
                     meanS <- tapply(sapply(1:length(gauss_x),
-                                           function(i) link$ilink(eta+Z*sqrt(2)*sqrt(theta)*gauss_x[i])) %*%
+                                           function(i) link$ilink(eta+Z*sqrt(x = 2)*gauss_x[i])) %*%
                                     gauss_w / sqrt(pi),
                                     newdata[[object@timeVar]],
                                     mean)
                     meanS2 <- tapply(sapply(1:length(gauss_x),
-                                           function(i) link$ilink(eta2+Z*sqrt(2)*sqrt(theta)*gauss_x[i])) %*%
+                                           function(i) link$ilink(eta2+Z2*sqrt(x = 2)*gauss_x[i])) %*%
                                     gauss_w / sqrt(pi),
                                     newdata[[object@timeVar]],
                                     mean)
@@ -2139,7 +2189,7 @@ predict.stpm2.base <-
                 return(tapply((1+theta*H)^(-1/theta), newdata[[object@timeVar]], mean))
             if (object@args$RandDist=="LogN") {
                 return(tapply(sapply(1:length(gauss_x),
-                                     function(i) link$ilink(eta+Z*sqrt(2)*sqrt(theta)*gauss_x[i])) %*%
+                                     function(i) link$ilink(eta+Z*sqrt(x = 2)*gauss_x[i])) %*%
                               gauss_w / sqrt(pi),
                               newdata[[object@timeVar]],
                               mean))
@@ -2151,7 +2201,7 @@ predict.stpm2.base <-
                 return((1+theta*H)^(-1/theta))
             if (object@args$RandDist=="LogN") {
                 return(sapply(1:length(gauss_x),
-                              function(i) link$ilink(eta+Z*sqrt(2)*sqrt(theta)*gauss_x[i])) %*%
+                              function(i) link$ilink(eta+Z*sqrt(x = 2)*gauss_x[i])) %*%
                        gauss_w / sqrt(pi))
             }
         }
@@ -2164,13 +2214,13 @@ predict.stpm2.base <-
             }
             if (object@args$RandDist=="LogN") {
                 return(sapply(1:length(gauss_x),
-                              function(i) link$h(eta+Z*sqrt(2)*sqrt(theta)*gauss_x[i],etaD)) %*%
+                              function(i) link$h(eta+Z*sqrt(x = 2)*gauss_x[i],etaD)) %*%
                        gauss_w / sqrt(pi))
             }
         }
         if (type=="marghr") {
             stopifnot(object@frailty && object@args$RandDist %in% c("Gamma","LogN"))
-            eta2 <- as.vector(X2 %*% beta)
+            eta2 <- as.vector(x = X2 %*% beta) + off2
             etaD2 <- as.vector(XD2 %*% beta)
             if (object@args$RandDist=="Gamma") {
                 H2 <- link$H(eta2)
@@ -2182,10 +2232,10 @@ predict.stpm2.base <-
             }
             if (object@args$RandDist=="LogN") {
                 marghaz <- sapply(1:length(gauss_x),
-                                  function(i) as.vector(link$h(eta+Z*sqrt(2)*sqrt(theta)*gauss_x[i],etaD))) %*%
+                                  function(i) as.vector(link$h(eta+Z*sqrt(x = 2)*gauss_x[i],etaD))) %*%
                                   gauss_w / sqrt(pi)
                 marghaz2 <- sapply(1:length(gauss_x),
-                                   function(i) as.vector(link$h(eta2+Z*sqrt(2)*sqrt(theta)*gauss_x[i],etaD2))) %*%
+                                   function(i) as.vector(link$h(eta2+Z2*sqrt(x = 2)*gauss_x[i],etaD2))) %*%
                                        gauss_w / sqrt(pi)
             }
             return(marghaz2/marghaz)
@@ -2194,7 +2244,7 @@ predict.stpm2.base <-
             return(tapply(S*weights,rowidx,sum))
         }
         if (type=="rmstdiff") {
-            S2 <- link$ilink(as.vector(X2 %*% beta))
+            S2 <- link$ilink(as.vector(x = X2 %*% beta) + off2)
             return(tapply(S*weights,rowidx,sum) - tapply(S2*weights,rowidx,sum))
         }
         if (type=="gradh")
@@ -2208,7 +2258,7 @@ predict.stpm2.base <-
       gd <- NULL
       beta <- coef(object)
       ## calculate gradients for some of the estimators
-      if (use.gr) {
+      if (use.gr && !identical(x = args$type, y = "stpm2_normal_frailty_2d")) {
           colMeans <- function(x) apply(x,2,mean)
           collapse <- function(gd)
               do.call("cbind",tapply(1:nrow(gd), newdata[[object@timeVar]], function(index) colMeans(gd[index, ,drop=FALSE])))

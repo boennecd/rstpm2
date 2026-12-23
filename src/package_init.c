@@ -9,6 +9,7 @@
 */
 
 /* .Call calls */
+extern SEXP frailty_rule(SEXP);
 extern SEXP model_output(SEXP);
 extern SEXP test_cox_tvc2(SEXP);
 extern SEXP test_cox_tvc2_grad(SEXP);
@@ -35,6 +36,7 @@ extern void F77_NAME(gausq2)(void *, void *, void *, void *, void *);
 extern void F77_NAME(laplace_pvf_e1)(void *, void *, void *, void *, void *, void *);
 
 static const R_CallMethodDef CallEntries[] = {
+    {"frailty_rule",       (DL_FUNC) &frailty_rule,       1},
     {"model_output",       (DL_FUNC) &model_output,       1},
     {"test_cox_tvc2",      (DL_FUNC) &test_cox_tvc2,      1},
     {"test_cox_tvc2_grad", (DL_FUNC) &test_cox_tvc2_grad, 1},
