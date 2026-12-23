@@ -253,3 +253,25 @@ test_that(desc = "the native likelihood validates its selected rule and supports
     a$order <- 3.5
     expect_error(object = nll(a = a), regexp = "order")
 })
+
+test_that(desc = "wide random-intercept scores reuse storage across distinct clusters", code = {
+    dat <- frailty_sample()
+    fit <- stpm2(formula = Surv(time = y, event = event) ~ x + cluster(id),
+                 data = dat, df = 1, RandDist = "LogN", logtheta = -1)
+    a <- fit@args
+    # Duplicate fixed-effect columns beyond Armadillo's inline capacity.
+    # At zero added coefficients the new scores must match their originals.
+    index <- rep(x = 1:3, times = 7)
+    wide <- a
+    wide$X <- a$X[, index]
+    wide$XD <- a$XD[, index]
+    wide$parscale <- a$parscale[c(index, 4)]
+    beta <- c(-1, .2, 2, -2)
+    extended <- append(x = beta, values = numeric(length = 18), after = 3)
+    for (adaptive in c(FALSE, TRUE)) {
+        wide$adaptive <- a$adaptive <- adaptive
+        score <- frailty_eval(args = a, beta = beta, what = "gradient")
+        expect_equal(object = frailty_eval(args = wide, beta = extended, what = "gradient"),
+                     expected = score[c(index, 4)], tolerance = 1e-12)
+    }
+})

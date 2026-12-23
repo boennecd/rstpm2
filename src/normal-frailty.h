@@ -73,9 +73,10 @@ struct FrailtyLink {
 struct FrailtyPredictors {
   vec eta, etaD, eta0, eta1;
   double sd1, sd2 = 0, rho = 0, residual = 1;
-  FrailtyPredictors(const Stpm2 &m, const vec &beta) {
+  void update(const Stpm2 &m, const vec &beta) {
     auto fixed = beta.head(m.nbeta);
-    eta = m.X * fixed + m.offset;
+    eta = m.X * fixed;
+    eta += m.offset;
     etaD = m.XD * fixed;
     if (m.delayed && !m.interval) eta0 = m.X0 * fixed + m.offset(m.which0);
     if (m.interval) eta1 = m.X1 * fixed + m.offset;
@@ -88,13 +89,21 @@ struct FrailtyPredictors {
   }
 };
 
+// A model processes clusters sequentially. Each worker needs its own
+// scratch buffers, including the quadLik stack and the adaptive grid.
+struct FrailtyScratch {
+  vec dA, dB;
+  double bfgs[PSQN::bfgs_n_wmem(2)];
+};
+
 class FrailtyCluster final : public quadLik::integrand {
   using Workspace = quadLik::simple_mem_stack<double>;
   const Stpm2 &m;
   const FrailtyPredictors &p;
   const mat &Z;
   const std::vector<int> &rows;
-  const FrailtyLink link;
+  const FrailtyLink &link;
+  FrailtyScratch &scratch;
   const bool score, adaptive, entryOnly, recurrent;
   static constexpr double eps = 1e-16;
 
@@ -102,7 +111,6 @@ class FrailtyCluster final : public quadLik::integrand {
   // log likelihood is A + D*b - B*exp(b). Sum its coefficients only once.
   bool collapsed = false;
   double A = 0, D = 0, B = 0;
-  vec dA, dB;
 
   void collapse() {
     if (link.type != FrailtyLink::PH || m.interval || m.delayed || n_vars() != 1)
@@ -111,8 +119,8 @@ class FrailtyCluster final : public quadLik::integrand {
       if (Z(i,0) != 1 || m.bhazard[i] != 0 || p.etaD[i] <= eps) return;
     collapsed = true;
     if (score) {
-      dA.zeros(m.nbeta);
-      dB.zeros(m.nbeta);
+      scratch.dA.zeros(m.nbeta);
+      scratch.dB.zeros(m.nbeta);
     }
     for (int i : rows) {
       double event = m.wt[i]*m.event[i], hazard = m.wt[i]*std::exp(p.eta[i]);
@@ -121,8 +129,8 @@ class FrailtyCluster final : public quadLik::integrand {
       B += hazard;
       if (score)
         for (int k = 0; k < m.nbeta; ++k) {
-          dA[k] += event*(m.X(i,k) + m.XD(i,k)/p.etaD[i]);
-          dB[k] += hazard*m.X(i,k);
+          scratch.dA[k] += event*(m.X(i,k) + m.XD(i,k)/p.etaD[i]);
+          scratch.dB[k] += hazard*m.X(i,k);
         }
     }
   }
@@ -137,7 +145,7 @@ class FrailtyCluster final : public quadLik::integrand {
       if (du) du[0] = p.sd1*slope;
       if (dbeta) {
         for (int k = 0; k < m.nbeta; ++k)
-          dbeta[k*stride] = dA[k] - dB[k]*eb;
+          dbeta[k*stride] = scratch.dA[k] - scratch.dB[k]*eb;
         dbeta[m.nbeta*stride] = adaptive ? .5*(u[0]*u[0] - 1) : .5*b1*slope;
       }
       return A + D*b1 - B*eb;
@@ -227,8 +235,8 @@ public:
 
   FrailtyCluster(const Stpm2 &model, const FrailtyPredictors &pred, const mat &design,
                  const std::vector<int> &index, bool gradient, bool adapt,
-                 bool entry, bool rec) :
-    m(model), p(pred), Z(design), rows(index), link(m.link),
+                 bool entry, bool rec, const FrailtyLink &family, FrailtyScratch &buffers) :
+    m(model), p(pred), Z(design), rows(index), link(family), scratch(buffers),
     score(gradient), adaptive(adapt), entryOnly(entry), recurrent(rec) { collapse(); }
 
   size_t n_vars() const override { return Z.n_cols; }
@@ -283,8 +291,7 @@ public:
       if (std::get<2>(result) < 0) return false;
       centre[0] = std::get<0>(result);
     } else {
-      vec work(PSQN::bfgs_n_wmem(mode));
-      PSQN::bfgs(mode, centre.memptr(), work.memptr(), 1e-6, 100, 1e-4, .1);
+      PSQN::bfgs(mode, centre.memptr(), scratch.bfgs, 1e-6, 100, 1e-4, .1);
       // Refine the mode and verify stationarity even if the line search
       // stopped because changes in the log likelihood rounded to zero.
       mat h(2,2);
@@ -314,6 +321,9 @@ public:
 
   void eval(const double *points, size_t count, double *out, Workspace &) const override {
     if (score) std::fill_n(out + count, count*m.n, 0.);
+    double log_root[2];
+    if (adaptive)
+      for (size_t j = 0; j < n_vars(); ++j) log_root[j] = std::log(root(j,j));
     for (size_t i = 0; i < count; ++i) {
       double u[2] = {points[i], n_vars() == 2 ? points[i+count] : 0};
       double correction = 0;
@@ -324,7 +334,7 @@ public:
           double x = u[j];
           u[j] = centre[j] + root(j,j)*x;
           if (j == 1) u[j] += root(1,0)*u[0];
-          correction += std::log(root(j,j)) + .5*(x*x - u[j]*u[j]);
+          correction += log_root[j] + .5*(x*x - u[j]*u[j]);
         }
       }
       out[i] = conditional(u, nullptr, score && !finding_scale ? out + i + count : nullptr,
@@ -359,12 +369,15 @@ class NormalSharedFrailty : public Base {
   using Hermite = quadLik::gaussian::prepared_hermite;
   std::variant<Sparse, Hermite> quadrature;
   Workspace workspace;
+  const FrailtyLink family;
+  FrailtyScratch scratch;
+  FrailtyPredictors pred;
   vec grid_beta;
   struct ScalarGrid { double centre, width; };
   std::vector<ScalarGrid> grid;
 
   vec evaluate(const vec &beta, bool score) {
-    FrailtyPredictors pred(*this, beta);
+    pred.update(*this, beta);
     // Hold physical nodes fixed for the density-score Hessian, as in
     // the original scalar adaptive fit. Reuse the same grid when BFGS
     // requests a gradient immediately after evaluating the objective.
@@ -376,7 +389,7 @@ class NormalSharedFrailty : public Base {
       grid_beta = at;
     }
     std::optional<FrailtyPredictors> base;
-    if (scalar && !anchor.empty() && grid.empty()) base.emplace(*this, anchor);
+    if (scalar && !anchor.empty() && grid.empty()) base.emplace().update(*this, anchor);
     size_t index = 0;
     const auto *sparse = std::get_if<Sparse>(&quadrature);
     vec total(score ? this->n + 1 : 1, fill::zeros);
@@ -386,7 +399,8 @@ class NormalSharedFrailty : public Base {
       // Recurrent events instead use a conditional hazard increment.
       int terms = this->delayed && !recurrent && !this->interval ? 2 : 1;
       for (int entry = 0; entry < terms; ++entry) {
-        FrailtyCluster f(*this, pred, Z, cluster.second, score, adaptive, entry, recurrent);
+        FrailtyCluster f(*this, pred, Z, cluster.second, score, adaptive, entry, recurrent,
+                         family, scratch);
         if (scalar && index < grid.size()) {
           f.centre.set_size(1);
           f.root.set_size(1,1);
@@ -394,7 +408,8 @@ class NormalSharedFrailty : public Base {
           f.root[0] = grid[index].width / pred.sd1;
         } else if (base) {
           // A Hessian can be requested without a preceding objective call.
-          FrailtyCluster ref(*this, *base, Z, cluster.second, false, true, entry, recurrent);
+          FrailtyCluster ref(*this, *base, Z, cluster.second, false, true, entry, recurrent,
+                         family, scratch);
           if (!ref.adapt(workspace)) stop("Frailty mode did not converge");
           f.centre = ref.centre * (base->sd1 / pred.sd1);
           f.root = ref.root * (base->sd1 / pred.sd1);
@@ -435,7 +450,7 @@ class NormalSharedFrailty : public Base {
 
   // Empirical Bayes summaries are on the original random-effect scale.
   SEXP posterior(bool variance) {
-    FrailtyPredictors pred(*this, as<vec>(this->bfgs.coef));
+    pred.update(*this, as<vec>(this->bfgs.coef));
     mat L(Z.n_cols, Z.n_cols, fill::zeros);
     L(0,0) = pred.sd1;
     if (Z.n_cols == 2) {
@@ -446,7 +461,8 @@ class NormalSharedFrailty : public Base {
     std::map<int, vec> modes;
     std::map<int, mat> roots;
     for (const auto &cluster : clusters) {
-      FrailtyCluster f(*this, pred, Z, cluster.second, false, true, false, recurrent);
+      FrailtyCluster f(*this, pred, Z, cluster.second, false, true, false, recurrent,
+                       family, scratch);
       if (!f.adapt(workspace)) stop("Frailty mode did not converge");
       if (variance) {
         mat factor = L*f.root;
@@ -463,7 +479,7 @@ class NormalSharedFrailty : public Base {
   }
 
 public:
-  NormalSharedFrailty(SEXP sexp) : Base(sexp) {
+  NormalSharedFrailty(SEXP sexp) : Base(sexp), family(this->link) {
     List args(sexp);
     IntegerVector cluster = args["cluster"];
     for (int i = 0; i < cluster.size(); ++i) clusters[cluster[i]].push_back(i);
@@ -503,8 +519,8 @@ public:
       stop("Unknown frailty.rule");
     }
   }
-  double objective(vec beta) { return evaluate(beta, false)[0]; }
-  vec gradient(vec beta) { return evaluate(beta, true).tail(this->n); }
+  double objective(const vec &beta) { return evaluate(beta, false)[0]; }
+  vec gradient(const vec &beta) { return evaluate(beta, true).tail(this->n); }
   bool feasible(vec beta) { return Base::feasible(beta.head(this->nbeta)); }
   SEXP return_modes() { return posterior(false); }
   SEXP return_variances() { return posterior(true); }
