@@ -182,7 +182,7 @@ bash -s <<'RSTPM2_WORKERS'
 set -eu
 d=$(mktemp -d)
 echo "Results in $d"
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 export R_LIBS="$d/lib${R_LIBS:+:$R_LIBS}"
 mkdir "$d/lib" "$d/source"
 git archive HEAD | tar -x -C "$d/source"
