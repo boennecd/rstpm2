@@ -162,15 +162,19 @@ samples. Check accuracy at the intended parameters before selecting a rule.
 ## Allocation and thread scaling
 
 The package runs the frailty cluster loop serially. This benchmark measures
-throughput when independent native models run at the same time. It does
-not parallelize a fit. The R optimizer and R callbacks stay outside the
-worker threads. Use the supplied proportional hazards data and a thread-safe
-BLAS and LAPACK with internal threading disabled.
+throughput when independent native models run at the same time. Use the
+supplied proportional hazards data and thread-safe BLAS and LAPACK with
+internal threading disabled. All R calls run on the main thread.
+
+During optimization, the model reuses its buffers across objective and
+gradient evaluations. Calling `model@minuslogl()` separately from R builds a
+new native model each time. The worker timings exclude that setup cost.
+The full fits and separate R calls in `benchmark/frailty.R` include it.
 
 From the PR checkout, use R with the dependencies in DESCRIPTION installed.
 The allocation counters require 64-bit Linux, GNU ld and an Armadillo build
-that uses posix_memalign. The timing builds omit the counters. On macOS, skip the three lines
-that use the count builds. Set `WORKERS=1,2,4,8` to include eight threads
+that uses `posix_memalign`. The timing builds omit the counters. On macOS,
+skip the three lines that use the count builds. Set `WORKERS=1,2,4,8` to include eight threads
 if the computer has enough cores.
 
 ```bash
