@@ -158,3 +158,58 @@ integration. On Linux, adaptive GK level 16 gave absolute log-likelihood
 errors of 0.0442 and 0.00817. Adaptive GH with the same 31 points gave
 8.32e-8 and 3.81e-8. GK level 10 was more accurate than level 16 on both
 samples. Check accuracy at the intended parameters before selecting a rule.
+
+## Allocation and thread scaling
+
+The package runs the frailty cluster loop serially. This benchmark measures
+throughput when independent native models run at the same time. It does
+not parallelize a fit. The R optimizer and R callbacks stay outside the
+worker threads. Use the supplied proportional hazards data and a thread-safe
+BLAS and LAPACK with internal threading disabled.
+
+From the PR checkout, use R with the dependencies in DESCRIPTION installed.
+The allocation counters require 64-bit Linux, GNU ld and an Armadillo build
+that uses posix_memalign. The timing builds omit the counters. On macOS, skip the three lines
+that use the count builds. Set `WORKERS=1,2,4,8` to include eight threads
+if the computer has enough cores.
+
+```bash
+bash -s <<'RSTPM2_WORKERS'
+set -eu
+d=$(mktemp -d)
+echo "Results in $d"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+export R_LIBS="$d/lib${R_LIBS:+:$R_LIBS}"
+mkdir "$d/lib" "$d/source"
+git archive HEAD | tar -x -C "$d/source"
+R CMD INSTALL -l "$d/lib" "$d/source"
+before=ffa78d8bdd76428335847968121b61215a16251c
+sh benchmark/build-workers.sh "$d/old-count" "$before" count
+sh benchmark/build-workers.sh "$d/new-count" HEAD count
+ROUNDS=1 Rscript --vanilla benchmark/workers.R "$d/old-count" "$d/new-count" "$d/count.csv"
+sh benchmark/build-workers.sh "$d/old" "$before"
+sh benchmark/build-workers.sh "$d/new" HEAD
+ROUNDS=20 Rscript --vanilla benchmark/workers.R "$d/old" "$d/new" "$d/time.csv"
+RSTPM2_WORKERS
+```
+
+Each worker owns its model, adaptive grid and quadLik workspace. A pair
+evaluates the negative log likelihood and its gradient at the same
+coefficients. The next pair changes the intercept to refresh the grid.
+Each model has 60 clusters of five observations. The wide model adds 17
+fixed effects with zero coefficients to exercise the derivative buffers.
+
+* In `count.csv`, read `before_alloc` and `after_alloc`. The counters wrap
+  calls to scalar C++ `operator new` and `posix_memalign` from the benchmark
+  shared library. Counts are per pair after warm-up on one model, independent
+  of thread count. They exclude setup, R, BLAS and LAPACK internals.
+* In `time.csv`, `before` and `after` report aggregate pairs per second at
+  the median elapsed time. The `speedup` column gives the median of the
+  paired elapsed time ratios (before divided by after). The build that
+  runs first alternates each round. The `iqr` column gives the interquartile
+  range of the ratios. The timer starts after all workers
+  warm up and stops when the last thread joins. The files with the extra
+  `.rds` suffix contain the elapsed times in seconds for each round.
+* For both coefficient vectors, every worker must reproduce the serial
+  objective and all gradient elements exactly. The script also compares
+  these values between revisions.
